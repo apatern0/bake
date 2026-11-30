@@ -127,6 +127,13 @@ def claim_scratch(name, what: str, where: str) -> None:
     context.scratch_dirs[name] = owner
 
 
+# A name of the HDL: a top's parameter, a cell. A Verilog simple identifier,
+# which VHDL's basic identifiers are a subset of.
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+# What a parameter's value may be (a bool is an int to isinstance)
+_PARAMETER_TYPES = (int, float, str)
+
+
 # Argument normalisation shared by the specs. Manifest authors write a
 # single file where a list is expected, and Path objects where strings are;
 # both are accepted before validation.
@@ -416,6 +423,11 @@ class BlockSpec(DesignSpec):
 
     # RTL step
     top: str = ""
+    # Overrides of the top's parameters where a recipe on this block
+    # elaborates it, and the name of the design its implementation writes
+    # ("" for the top)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    cell: str = ""
     rtl_files: list[str] = Field(default_factory=list)
     rtl_incdirs: list[str] = Field(default_factory=list)
 
@@ -455,6 +467,30 @@ class BlockSpec(DesignSpec):
             )
         return values
 
+    @field_validator("parameters", mode="before")
+    @classmethod
+    def check_parameters(cls, v):
+        if not isinstance(v, dict):
+            raise BakeManifestError(
+                f"parameters= takes a dict of the top's parameters, {{name: value}}, not {type(v).__name__}.")
+        for name, value in v.items():
+            if not isinstance(name, str) or not _IDENTIFIER.match(name):
+                raise BakeManifestError(f"parameters=: {name!r} is not a parameter name (an HDL identifier).")
+            if not isinstance(value, _PARAMETER_TYPES):
+                raise BakeManifestError(
+                    f"parameters=: parameter {name} is {value!r}; a value is an int, a bool, a float "
+                    f"or a str.")
+        return v
+
+    @field_validator("cell", mode="after")
+    @classmethod
+    def check_cell(cls, v):
+        if v and not _IDENTIFIER.match(v):
+            raise BakeManifestError(
+                f"cell=: {v!r} cannot name a design: give an HDL identifier (letters, digits, _ and $, "
+                f"not starting with a digit or $).")
+        return v
+
     @field_validator("vcd_files", "saif_files", mode="before")
     @classmethod
     def coerce_activity_files(cls, v):
@@ -479,6 +515,7 @@ class BlockSpec(DesignSpec):
     def to_data(self):
         return RtlData(
             block=self.name, block_dir=self.dir, top=self.top,
+            top_parameters=dict(self.parameters), cell=self.cell,
             rtl_files=list(self.rtl_files),
             rtl_incdirs=list(self.rtl_incdirs),
             libs=StepData._block_libs(self),
@@ -488,6 +525,11 @@ class BlockSpec(DesignSpec):
         )
 
     def _resolve(self) -> None:
+        given = [arg for arg in ("parameters", "cell") if getattr(self, arg)]
+        if given and not self.top:
+            raise BakeManifestError(
+                f"Block '{self.name}': {' and '.join(given)} {'needs' if len(given) == 1 else 'need'} "
+                f"top=, the module {'they apply' if len(given) > 1 else 'it applies'} to.")
         file_utils.resolve_file_list(self.rtl_files)
         file_utils.resolve_dir_list(self.rtl_incdirs)
         file_utils.resolve_file_list(self.sdc_files)
@@ -496,7 +538,12 @@ class BlockSpec(DesignSpec):
                 file_utils.resolve_file_list(corner_files)
 
     def _summary(self) -> str:
-        return f"top={self.top or '<none>'}, {len(self.rtl_files)} RTL files, {len(self.includes)} includes"
+        top = self.top or "<none>"
+        if self.parameters:
+            top += "(" + ", ".join(f"{k}={v!r}" for k, v in self.parameters.items()) + ")"
+        if self.cell:
+            top += f", cell={self.cell}"
+        return f"top={top}, {len(self.rtl_files)} RTL files, {len(self.includes)} includes"
 
 
 class MacroSpec(DesignSpec, AbstractsSpec):

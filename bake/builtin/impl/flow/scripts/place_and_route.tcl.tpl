@@ -60,8 +60,8 @@ foreach corner $$corners {
 # Design and constraints
 # ---------------------------------------------------------------------------
 
-read_verilog output/${BAKE_TOP}_synth.v
-link_design $BAKE_TOP
+read_verilog output/${BAKE_CELL}_synth.v
+link_design $BAKE_CELL
 
 foreach sdc_file [list $BAKE_SDC_FILES] {
     read_sdc $$sdc_file
@@ -127,24 +127,24 @@ if {"$BAKE_FLOW_OPT_SIGNAL_LAYER" ne ""} {
     estimate_parasitics -global_routing
 }
 
-detailed_route -output_drc output/${BAKE_TOP}_drc.rpt
+detailed_route -output_drc output/${BAKE_CELL}_drc.rpt
 
 # ---------------------------------------------------------------------------
 # Outputs: the netlist and SDF are what the impl step hands to the next step
 # in the recipe (e.g. impl-vrf simulates them); the DEF is for inspection.
 # ---------------------------------------------------------------------------
 
-write_def     output/$BAKE_TOP.def
-write_verilog output/$BAKE_TOP.v
-write_sdf -corner [lindex $$corners 0] output/$BAKE_TOP.sdf
+write_def     output/$BAKE_CELL.def
+write_verilog output/$BAKE_CELL.v
+write_sdf -corner [lindex $$corners 0] output/$BAKE_CELL.sdf
 foreach corner $$corners {
-    write_sdf -corner $$corner output/${BAKE_TOP}_$${corner}.sdf
+    write_sdf -corner $$corner output/${BAKE_CELL}_$${corner}.sdf
 }
 
 # Abstracts: what a block including this one after impl integrates it with.
-write_abstract_lef output/$BAKE_TOP.lef
+write_abstract_lef output/$BAKE_CELL.lef
 foreach corner $$corners {
-    write_timing_model -corner $$corner -library_name ${BAKE_TOP}_$${corner} \
-        output/${BAKE_TOP}_$${corner}.lib
+    write_timing_model -corner $$corner -library_name ${BAKE_CELL}_$${corner} \
+        output/${BAKE_CELL}_$${corner}.lib
 }
 report_checks -corner [lindex $$corners 0]

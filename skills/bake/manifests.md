@@ -14,6 +14,8 @@ load("ip")                              # the directory of another manifest; may
 block(name="core", top="core", rtl_files=["rtl/core.sv"], rtl_incdirs=["rtl"],
       includes=["common"],              # RTL merged in; {"sub": "impl"} = sub's implemented output
       libs=["stdcells"])                # or config.bake.default_libs for every block
+block(name="core_wide", top="core", includes=["core"], parameters={"WIDE": 1},
+      cell="core_wide")                 # one module implemented again: its parameters, its cell name
 macro(name="fe", top="fe", netlist_files=["fe.v"], liberty_files={"TT": "fe_tt.lib"},
       layout_info="fe.lef")             # an implemented block (hard macro); included, never in libs=
 macro(name="adc", top="adc", layout_info="adc.lef")   # a LEF only: include it as {"adc": "blackbox"},
@@ -77,6 +79,7 @@ if config.proj.pitch == 120: ...        # a manifest sees the command line's opt
 | generate source text (loops over flattened netlist names, per-test variants) | name the source `*.tpl`: Jinja rendered with the step's `$BAKE_*` variables; `${expr}`, `//% stmt` lines, `//#` comments | `manifest_design_model.md#source-templates` |
 | give a flow a knob | `tpl_defaults` in `flow()`, `config.<step>.flow_options[...]` in the project, `$BAKE_FLOW_OPT_<NAME>` in the template | `custom_flows.md#flow-specific-options` |
 | tell flows which cells to insert (fillers, ties, clock tree, pad ring) | `lib(cells={role: cells})`; flows read `$BAKE_CELLS_<ROLE>` / `$BAKE_CELL_DATA` | `manifest_design_model.md#cell-roles` |
+| implement one module twice with other parameters | a block per variant: `parameters={...}`, `cell="..."`; flows elaborate `$BAKE_TOP` with `$BAKE_TOP_PARAMETERS` (a dict) and name outputs after `$BAKE_CELL`; a sim flow sets `$BAKE_SIM_TOP_PARAMETERS` | `manifest_design_model.md#parameters-and-cell` |
 | read variables from a Python flow | `json.load(open(os.environ["BAKE_VARS"]))` rather than pasting `$BAKE_*` into strings | `#reading-the-variables-from-a-script-bake_varsjson` |
 | report results from a flow | write `summary.json` in the work directory as the run goes | `#reporting-a-run-summaryjson` |
 | run regressions or sweeps elsewhere | a flow of your own: start each `command` of `BAKE_REGRESSION_RUNS` / `BAKE_SWEEP_RUNS` in its own directory, exit nonzero on a failure | `#writing-a-regression-flow` |

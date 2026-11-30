@@ -1,0 +1,61 @@
+# Copyright 2026 Andrea Paterno'
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A block implemented twice with different parameters: one RTL module,
+# lane, two blocks that include it and set its parameter WIDE, each
+# implemented under a cell of its own, and a design placing both. A bench
+# block sets the parameters of its testbench; a block including lane_wide as
+# RTL does not get its parameters. fake_bin/ holds a stand-in iverilog that
+# records its arguments, for the built-in vrf flow.
+
+from bake import block, load, project, test
+
+project("lanes")
+
+load("../flows")
+config.impl.flow = "dummy_impl"
+config.vrf.flow = "dummy_vrf"
+
+block(name="lane", top="lane", rtl_files=["rtl/lane.v"])
+block(name="lane_wide", top="lane", includes=["lane"], parameters={"WIDE": 1}, cell="lane_wide")
+block(name="lane_narrow", top="lane", includes=["lane"], parameters={"WIDE": False, "NAME": "narrow"},
+      cell="lane_narrow")
+block(name="pair", top="pair", includes={"lane_wide": "impl", "lane_narrow": "impl"},
+      rtl_files=["rtl/pair.v"])
+test(name="pair_test", target="pair", vrf_files=["rtl/pair_tb.v"], vrf_top="pair_tb", default_sim="stub")
+
+# The design itself simulated (its top is the simulation's), and in a testbench
+test(name="lane_alone", target="lane_wide", vrf_files=["rtl/lane_tb.v"], vrf_top="lane", default_sim="stub")
+test(name="lane_in_tb", target="lane_wide", vrf_files=["rtl/lane_tb.v"], vrf_top="lane_tb", default_sim="stub")
+
+# A bench block: the parameters are the testbench's
+block(name="bench", top="lane_tb", includes=["lane"], parameters={"WIDE": 1, "RATIO": 0.5})
+test(name="bench_test", target="bench", vrf_files=["rtl/lane_tb.v"], vrf_top="lane_tb", default_sim="icarus",
+     vrf_options={"icarus": ["-g2012"]})
+
+# A bench whose source template reads the parameters, and one without any
+block(name="bench_wide", top="bench_tb", includes=["lane"], parameters={"WIDE": 1})
+test(name="bench_wide_test", target="bench_wide", vrf_files=["rtl/bench_tb.sv.tpl"], vrf_top="bench_tb",
+     default_sim="stub")
+block(name="bench_plain", top="bench_tb", includes=["lane"])
+test(name="bench_plain_test", target="bench_plain", vrf_files=["rtl/bench_tb.sv.tpl"], vrf_top="bench_tb",
+     default_sim="stub")
+
+# lane_wide as RTL: the including block's own top, without its parameters
+block(name="outer", top="outer", includes=["lane_wide"], rtl_files=["rtl/pair.v"])
+
+# Two implemented blocks of one cell in a design
+block(name="lane_twin", top="lane", includes=["lane"], parameters={"WIDE": 0}, cell="lane_wide")
+block(name="clash", top="pair", includes={"lane_wide": "impl", "lane_twin": "impl"}, rtl_files=["rtl/pair.v"])

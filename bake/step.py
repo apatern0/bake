@@ -383,7 +383,18 @@ class StepData:
         $BAKE_PROJ_* ("" for an unnamed top project).
 
     top
-        The design's top unit: a module for RTL and netlists.
+        The design's top unit: a module for RTL and netlists. For lib data
+        (an implemented block) it is the cell, the netlist's top module.
+
+    top_parameters
+        Overrides of the top's parameters, {name: value}, applied wherever
+        a step elaborates the top: RTL only (a netlist is elaborated
+        already), and never inherited through an include.
+
+    cell
+        The name of the implemented design, the top module of the netlist
+        its implementation writes and the cell of its abstracts and layout;
+        "" for the top (cell_name).
 
     vrf_top … default_sim
         Test-derived working state.  VrfStep consumes these; a user step
@@ -407,6 +418,8 @@ class StepData:
     test:      str = ""
     project:   str = ""
     top:       str = ""
+    top_parameters: dict = field(default_factory=dict)
+    cell:      str = ""
     # For a variant (variant()), the block it copies, whose flow copies and
     # per-block settings it uses; "" otherwise
     base_block: str = ""
@@ -436,6 +449,11 @@ class StepData:
         "vrf_options", "vrf_runtime_options", "vrf_framework", "vrf_framework_top", "default_sim",
         "vrf_pass_regex", "vrf_fail_regex", "vrf_outputs",
     )
+
+    @property
+    def cell_name(self) -> str:
+        """The name of the implemented design: `cell`, or the top."""
+        return self.cell or self.top
 
     def copy(self: _D) -> _D:
         """Return a copy whose lists and dicts are independent of this one.
@@ -586,6 +604,7 @@ class StepData:
             obj._process_env_includes(env)
         if block:
             obj._process_block_includes(block, dependencies, _visiting + (block.name,))
+            _check_cells(obj)
 
         return obj
 
@@ -643,6 +662,9 @@ class LibData(StepData):
     # What a parent's sign-off reads, if the flow or the release has it
     stream_files:    list = field(default_factory=list)   # layout (GDS, OASIS) to merge into the parent's
     lvs_files:       list = field(default_factory=list)   # netlists for LVS (CDL, SPICE)
+    # The parameters of the RTL top the netlist was elaborated with, for the
+    # record (a release keeps them): a netlist takes none (top_parameters)
+    parameters:      dict = field(default_factory=dict)
 
 
 @dataclass
@@ -728,6 +750,31 @@ class SweepData(StepData):
 
 
 SweepData.accepts = (SweepData,)
+
+
+def _check_cells(data: StepData) -> None:
+    """Refuse a design that holds two implemented blocks of the same cell, or
+    one of its own cell: the netlists would define the module twice, and
+    the layouts the cell. The same implemented block reached through two
+    includes is one."""
+    seen: dict = {}
+    if data.cell_name:
+        seen[data.cell_name] = ("", f"block '{data.block}' itself")
+
+    def visit(macros):
+        for macro in macros:
+            key = (macro.block, str(macro.recipe_prefix))
+            what = f"'{macro.block}'" + (f" after {macro.recipe_prefix}" if macro.recipe_prefix else "")
+            other = seen.setdefault(macro.cell_name, (key, what)) if macro.cell_name else (key, what)
+            if other[0] != key:
+                raise exceptions.BakeManifestError(
+                    f"Block '{data.block}' holds two designs of cell '{macro.cell_name}': {other[1]} "
+                    f"and {what}. Each implemented block in a design needs a cell of its own: give "
+                    f"one of them another name with cell= in its block()."
+                )
+            visit(macro.macros)
+
+    visit(getattr(data, "macros", []))
 
 
 def include_kind(owner: "DesignSpec", dep: "DesignSpec", recipe: str) -> type[StepData]:
@@ -1113,9 +1160,12 @@ class Step(ABC):
     @staticmethod
     def render_tpl_value(value) -> str:
         """How a template variable appears in a .tpl file: a list is joined
-        with spaces, anything else is str()'d. The JSON keeps the list."""
+        with spaces, a dict is written as JSON, anything else is str()'d.
+        The JSON keeps the list."""
         if isinstance(value, (list, tuple)):
             return " ".join(str(v) for v in value)
+        if isinstance(value, dict):
+            return json.dumps(value, default=str)
         return str(value)
 
     def build_tpl_dict(self) -> dict:
@@ -1147,6 +1197,10 @@ class Step(ABC):
         tpl_dict["BAKE_INTERACTIVE"] = int(context.config.bake.interactive)
         tpl_dict["BAKE_VERBOSITY"]   = context.config.bake.verbosity
         tpl_dict["BAKE_TOP"]         = self.data.top
+        # What the step elaborates the top with, and the name of the design
+        # it implements (block(parameters=..., cell=...))
+        tpl_dict["BAKE_TOP_PARAMETERS"] = dict(self.data.top_parameters)
+        tpl_dict["BAKE_CELL"]        = self.data.cell_name
         # A variant is its base block to the flow, which keys per-block
         # settings on the name; $BAKE_VARIANT tells them apart
         tpl_dict["BAKE_BLOCK"]       = self.data.base_block or self.data.block
@@ -1711,7 +1765,8 @@ class Recipe:
         def resolve_lib(name):
             return context.libs[name]
 
-        data = releases.libdata_from_dict(rel.data, where, block.name, rel.top, resolve_lib, rel.name)
+        data = releases.libdata_from_dict(rel.data, where, block.name, rel.cell or rel.top, resolve_lib,
+                                          rel.name, rel.parameters)
         # The steps after it work in the block's directory, never in the release
         data.block_dir = block.dir
         data.project = block.project

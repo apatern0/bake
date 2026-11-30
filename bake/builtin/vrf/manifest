@@ -83,6 +83,10 @@ class VrfStep(Step):
         tpl_dict = super().build_tpl_dict()
 
         tpl_dict["BAKE_SIM_TOP"]           = self.data.vrf_top
+        # The block's parameters, when the simulation's top is the block's
+        # top (a bench block, or a test of the design itself)
+        tpl_dict["BAKE_SIM_TOP_PARAMETERS"] = \
+            dict(self.data.top_parameters) if self.data.vrf_top == self.data.top else {}
         tpl_dict["BAKE_SIM_FILES"]         = list(self.data.vrf_files)
         tpl_dict["BAKE_SIM_FRAMEWORK"]     = self.data.vrf_framework
         tpl_dict["BAKE_SIM_FRAMEWORK_TOP"] = self.data.vrf_framework_top

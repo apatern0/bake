@@ -1,0 +1,6 @@
+#!/bin/bash
+# Stand-in for Icarus Verilog: records its arguments, one per line, and
+# "compiles" to an a.out that does nothing.
+printf '%s\n' "$@" > iverilog.args
+printf '#!/bin/bash\nexit 0\n' > a.out
+chmod +x a.out

@@ -32,6 +32,7 @@ import json
 import datetime
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -2741,6 +2742,171 @@ def test_sky130_hierarchical_impl(bake, capfd, project):
         assert Path(f"work/adder/impl/output/{f}").is_file()
     assert "- u_adder adder + FIXED" in Path("work/accumulator_hard/impl/output/accumulator.def").read_text()
     assert Path("work/accumulator_hard/impl/output/accumulator.lef").is_file()
+
+
+# ===========================================================================
+# Tests — a block's top parameters and cell (block(parameters=..., cell=...))
+# ===========================================================================
+
+def _vars(path):
+    return json.loads(Path(path, "bake_vars.json").read_text())
+
+
+def test_parameters_and_cell_reach_impl(bake, project):
+    """A block implementing another's RTL with parameters of its own: the flow
+    elaborates the top with them and names the design after the cell."""
+    project("parameters")
+    assert not bake.run(["lane_wide", "impl"])
+    tpl = _vars("work/lane_wide/impl")
+    assert tpl["BAKE_TOP"] == "lane" and tpl["BAKE_CELL"] == "lane_wide"
+    assert tpl["BAKE_TOP_PARAMETERS"] == {"WIDE": 1}
+    assert Path("work/lane_wide/impl/output/lane_wide.v").is_file()
+    # A dict is JSON in a .tpl file
+    assert Path("work/lane_wide/impl/output/elaborated.txt").read_text() == 'lane {"WIDE": 1}\n'
+
+
+def test_cell_defaults_to_top(bake, project):
+    """Without parameters= or cell=, the cell is the top and no parameter is set."""
+    project("parameters")
+    assert not bake.run(["lane", "impl"])
+    tpl = _vars("work/lane/impl")
+    assert tpl["BAKE_CELL"] == "lane" and tpl["BAKE_TOP_PARAMETERS"] == {}
+    assert Path("work/lane/impl/output/lane.v").is_file()
+
+
+def test_parameters_not_inherited(bake, project):
+    """A block including a parameterised block as RTL elaborates its own top,
+    without the included block's parameters or cell."""
+    project("parameters")
+    assert not bake.run(["outer", "impl"])
+    tpl = _vars("work/outer/impl")
+    assert tpl["BAKE_TOP"] == "outer" and tpl["BAKE_CELL"] == "outer" and tpl["BAKE_TOP_PARAMETERS"] == {}
+
+
+def test_parent_gets_implemented_cells(bake, capfd, project):
+    """A design including the block implemented twice gets two netlists, one
+    per cell; implemented, the block is its cell, with nothing left to set."""
+    project("parameters")
+    assert not bake.run(["pair", "vrf"])
+    design = next(ln for ln in vrf_run_sh("pair", "pair_test").splitlines() if ln.startswith("echo 'DESIGN="))
+    assert "work/lane_wide/impl/output/lane_wide.v" in design
+    assert "work/lane_narrow/impl/output/lane_narrow.v" in design
+    assert _vars("work/lane_narrow/impl")["BAKE_TOP_PARAMETERS"] == {"WIDE": False, "NAME": "narrow"}
+    assert not bake.run(["lane_wide", "impl-vrf", "-t", "lane_alone"])
+    tpl = _vars("work/lane_wide/impl-vrf/lane_alone")
+    assert tpl["BAKE_TOP"] == tpl["BAKE_CELL"] == "lane_wide"
+    assert tpl["BAKE_TOP_PARAMETERS"] == {} and tpl["BAKE_SIM_TOP_PARAMETERS"] == {}
+
+
+def test_two_designs_of_one_cell_refused(bake, capfd, project):
+    project("parameters")
+    assert bake.run(["clash", "impl"]) == 1
+    assert_in_stderr(capfd, "Block 'clash' holds two designs of cell 'lane_wide'")
+
+
+def test_parameters_change_makes_stale(bake, capfd, project):
+    """The parameters and the cell are inputs of the step: changing either
+    builds the block again (another cell names other outputs, too)."""
+    project("parameters")
+    assert not bake.run(["lane_wide", "impl"])
+    Path("manifest").write_text(Path("manifest").read_text().replace('{"WIDE": 1}, cell', '{"WIDE": 2}, cell'))
+    capfd.readouterr()
+    assert not bake.run(["lane_wide", "impl"])
+    assert_in_stderr(capfd, "was built with a different configuration (template variables)")
+    Path("manifest").write_text(Path("manifest").read_text().replace('cell="lane_wide")', 'cell="lane_wider")'))
+    capfd.readouterr()
+    assert not bake.run(["lane_wide", "impl"])
+    assert_in_stderr(capfd, "Step impl completed")
+    assert Path("work/lane_wide/impl/output/lane_wider.v").is_file()
+
+
+def test_parameters_dry_run_note(bake, capfd, project):
+    project("parameters")
+    assert not bake.run(["lane_wide", "impl", "-n"])
+    assert_in_stderr(capfd, "(top lane(WIDE=1), cell lane_wide)")
+
+
+def test_sim_top_parameters(bake, project):
+    """A simulation gets the block's parameters when its top is the block's
+    top, not when a testbench instantiates it."""
+    project("parameters")
+    assert not bake.run(["lane_wide", "vrf", "-t", "lane_alone"])
+    assert not bake.run(["lane_wide", "vrf", "-t", "lane_in_tb"])
+    assert _vars("work/lane_wide/vrf/lane_alone")["BAKE_SIM_TOP_PARAMETERS"] == {"WIDE": 1}
+    assert _vars("work/lane_wide/vrf/lane_in_tb")["BAKE_SIM_TOP_PARAMETERS"] == {}
+
+
+def test_parameters_in_source_template(bake, project):
+    """A bench's source template reads the parameters as a dict, {} for none."""
+    project("parameters")
+    for block, columns, wide in (("bench_wide", 18, 1), ("bench_plain", 16, 0)):
+        assert not bake.run([block, "vrf"])
+        bench = next(Path(f"work/{block}/vrf/_build/src").glob("*/bench_tb.sv")).read_text()
+        assert f"localparam int Columns = {columns};" in bench and f"lane #(.WIDE({wide}))" in bench
+
+
+def test_builtin_vrf_flow_sets_parameters(bake, project, monkeypatch):
+    """The built-in vrf flow sets the simulation top's parameters (a fake
+    iverilog records its arguments)."""
+    path = project("parameters")
+    monkeypatch.setenv("PATH", f"{path / 'fake_bin'}:{os.environ['PATH']}")
+    assert not bake.run(["bench", "vrf", "-o", "vrf.flow=builtin_vrf_flow"])
+    args = Path("work/bench/vrf/bench_test/iverilog.args").read_text().splitlines()
+    assert "-Plane_tb.WIDE=1" in args and "-Plane_tb.RATIO=0.5" in args
+
+
+@iverilog_required
+def test_builtin_vrf_flow_parameters_simulate(bake, capfd, project):
+    project("parameters")
+    assert not bake.run(["bench", "vrf", "-o", "vrf.flow=builtin_vrf_flow"])
+    assert_in_stderr(capfd, "WIDE=1 RATIO=0.50")
+
+
+@pytest.mark.parametrize("simulator, expected", [
+    ("icarus", ["-Ptb.N=1", "-Ptb.S=\"a b\""]),
+    ("verilator", ["-GN=1", "-GS=\"a b\""]),
+])
+def test_vrf_parameter_options(simulator, expected):
+    """Each simulator's option for a top parameter: a bool as 1, a string as
+    a string literal, each option one shell word."""
+    run = _vrf_run_script()
+    options = run.parameter_options(run.SIMULATOR_OPTIONS[simulator], "tb", {"N": True, "S": "a b"})
+    assert [shlex.split(o)[0] for o in options] == expected
+
+
+@pytest.mark.parametrize("block, message", [
+    ('block(name="b", top="t", parameters={"1N": 1})', "'1N' is not a parameter name"),
+    ('block(name="b", top="t", parameters={"N": [1]})', "parameter N is [1]; a value is an int"),
+    ('block(name="b", top="t", parameters=[1])', "parameters= takes a dict"),
+    ('block(name="b", parameters={"N": 1})', "Block 'b': parameters needs top="),
+    ('block(name="b", cell="c")', "Block 'b': cell needs top="),
+    ('block(name="b", top="t", cell="a/b")', "'a/b' cannot name a design"),
+])
+def test_parameters_validated(bake, capfd, project, block, message):
+    project("parameters")
+    Path("manifest").write_text(Path("manifest").read_text() + block + "\n")
+    assert bake.run() == 1
+    assert_in_stderr(capfd, message)
+
+
+def test_release_records_cell_and_parameters(bake, project, tmp_path):
+    """A release of the block records its cell, which a design instantiates,
+    and the parameters it was elaborated with; a design using the release
+    gets the cell."""
+    project("parameters")
+    root = tmp_path / "published"
+    assert not bake.run(["lane_wide", "impl-publish", "-o", f"publish.root={root}", "-o", "publish.name=p1"])
+    where = root / "lanes" / "lane_wide" / "p1"
+    rel = json.loads((where / "release.json").read_text())
+    assert rel["top"] == rel["cell"] == "lane_wide" and rel["parameters"] == {"WIDE": 1}
+    assert rel["data"]["netlist_files"] == ["netlist/lane_wide.v"]
+    Path("manifest").write_text(Path("manifest").read_text().replace(
+        'includes={"lane_wide": "impl", "lane_narrow": "impl"}',
+        'includes={"lane_wide": "release", "lane_narrow": "impl"}'))
+    assert not bake.run(["pair", "vrf", "-o", f"release.path={root}", "-o", "release.use.lane_wide=p1"])
+    design = next(ln for ln in vrf_run_sh("pair", "pair_test").splitlines() if ln.startswith("echo 'DESIGN="))
+    assert f"{where}/netlist/lane_wide.v" in design
+    _writable(tmp_path)
 
 
 # ===========================================================================
