@@ -53,7 +53,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '-incdir ',
         'libfile': '-v ',
         'define': '-define ',
-        'param': '-defparam %(top)s.%(name)s=%(value)s',
+        'param': ('-gpg', '%(top)s.%(name)s=>%(value)s'),
         'gui': '-gui -access +rwc',
         'nogui': '',
         'pre_run_function': cadence_pre_run_function,
@@ -72,7 +72,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '-incdir ',
         'libfile': '-v ',
         'define': '-define ',
-        'param': '-defparam %(top)s.%(name)s=%(value)s',
+        'param': ('-gpg', '%(top)s.%(name)s=>%(value)s'),
         'gui': '-gui -access +rwc',
         'nogui': '',
         'pre_run_function': cadence_pre_run_function,
@@ -96,7 +96,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '-I',
         'libfile': '',
         'define': '-D',
-        'param': '-P%(top)s.%(name)s=%(value)s',
+        'param': ('-P%(top)s.%(name)s=%(value)s',),
         'gui': '-D VCD',
         'nogui': '',
         'pre_run_function': None,
@@ -115,7 +115,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '-I',
         'libfile': '',
         'define': '-D',
-        'param': '-G%(name)s=%(value)s',
+        'param': ('-G%(name)s=%(value)s',),
         'gui': '',
         'nogui': '',
         'pre_run_function': None,
@@ -134,7 +134,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '+incdir+',
         'libfile': '-v ',
         'define': '+define+',
-        'param': '-pvalue+%(top)s.%(name)s=%(value)s',
+        'param': ('-pvalue+%(top)s.%(name)s=%(value)s',),
         'gui': '-kdb -debug_access+all',
         'nogui': '-R',
         'pre_run_function': None,
@@ -153,7 +153,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '+incdir+',
         'libfile': '-v ',
         'define': '+define+',
-        'param': '-G%(name)s=%(value)s',
+        'param': ('-G%(name)s=%(value)s',),
         'gui': '-gui',
         'nogui': '',
         'pre_run_function': None,
@@ -170,15 +170,16 @@ SIMULATOR_OPTIONS = {
 
 def parameter_options(simulator, top, parameters):
     """The options that set the simulation top's parameters: a bool is 1 or
-    0, a string a quoted string literal; each option shell-quoted."""
+    0, a string a quoted string literal; each word of an option (a flag,
+    and its argument where the simulator takes one apart) shell-quoted."""
     options = []
     for name, value in parameters.items():
         if isinstance(value, bool):
             value = int(value)
         if isinstance(value, str):
             value = '"%s"' % value.replace('\\', '\\\\').replace('"', '\\"')
-        option = simulator['param'] % {"top": top, "name": name, "value": value}
-        options.append(shlex.quote(option))
+        words = [w % {"top": top, "name": name, "value": value} for w in simulator['param']]
+        options.append(" ".join(shlex.quote(word) for word in words))
     return options
 
 
