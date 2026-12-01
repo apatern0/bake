@@ -349,7 +349,35 @@ sys.exit(subprocess.run(cmd).returncode)
 ```
 
 The file is a plain `{"BAKE_XYZ": value}` object. A variable that is a list in *bake* (file
-lists, options, defines) is a JSON list there and space-joined in `.tpl` files.
+lists, options, defines) is a JSON list there and space-joined in `.tpl` files; a dict is a JSON
+object in both.
+
+## Elaborating the Top and Naming the Design
+
+A block may set its top's parameters and name the design its implementation writes
+([Parameters and Cell](manifest_design_model.md#parameters-and-cell)). A flow that elaborates
+the top reads `$BAKE_TOP` (the module) and `$BAKE_TOP_PARAMETERS` (the values to set, `{}`
+when none), and names everything it writes after `$BAKE_CELL`: the netlist's top module, the
+LEF macro, the Liberty cell, the layout's cell, the output files the step expects
+(`output/<cell>.v`, ...). With neither set, `$BAKE_CELL` is `$BAKE_TOP` and the dict is empty,
+so a flow written this way serves every block. A simulation flow sets
+`$BAKE_SIM_TOP_PARAMETERS` on `$BAKE_SIM_TOP`; *bake* fills it only when the block's top is the
+simulation's.
+
+```python
+with open(os.environ["BAKE_VARS"], encoding="utf-8") as f:
+    V = json.load(f)
+top, cell = V["BAKE_TOP"], V["BAKE_CELL"]
+with open("parameters.ys", "w") as script:       # a Yosys script the synthesis sources
+    for name, value in V["BAKE_TOP_PARAMETERS"].items():
+        value = f'"{value}"' if isinstance(value, str) else int(value) if isinstance(value, bool) else value
+        script.write(f"chparam -set {name} {value} {top}\n")
+    if cell != top:
+        script.write(f"rename {top} {cell}\n")  # once synthesised
+```
+
+A `bool` is usually written `1`/`0` and a `str` as a string literal; the flow decides, since
+only it knows its tool's syntax.
 
 ## Processes and Interrupts
 

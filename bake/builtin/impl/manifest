@@ -151,6 +151,14 @@ class ImplStep(Step):
 
         return tpl_dict
 
+    def dry_run_note(self) -> str:
+        # What it elaborates and the design it writes, when the block says
+        parameters = ", ".join(f"{k}={v!r}" for k, v in self.data.top_parameters.items())
+        notes = [f"top {self.data.top}({parameters})"] if parameters else []
+        if self.data.cell_name != self.data.top:
+            notes.append(f"cell {self.data.cell_name}")
+        return ", ".join(notes)
+
     @functools.cached_property
     def source_files(self):
         src_files = []
@@ -164,13 +172,16 @@ class ImplStep(Step):
 
     @functools.cached_property
     def output_files(self):
-        v_file   = os.path.join(self.outputdir, f"{self.data.top}.v")
-        sdf_file = os.path.join(self.outputdir, f"{self.data.top}.sdf")
+        # Named after the design the flow writes: the cell (block(cell=...)),
+        # the top unless the block names one
+        cell     = self.data.cell_name
+        v_file   = os.path.join(self.outputdir, f"{cell}.v")
+        sdf_file = os.path.join(self.outputdir, f"{cell}.sdf")
         files = [v_file, sdf_file]
         if self._has_physical_libs:
             # Place-and-route ran: the abstracts that make this block a macro.
-            files.append(os.path.join(self.outputdir, f"{self.data.top}.lef"))
-            files.extend(os.path.join(self.outputdir, f"{self.data.top}_{corner}.lib")
+            files.append(os.path.join(self.outputdir, f"{cell}.lef"))
+            files.extend(os.path.join(self.outputdir, f"{cell}_{corner}.lib")
                          for corner in self._macro_corners)
         return files
 
@@ -181,23 +192,28 @@ class ImplStep(Step):
         # macros inside) or a block that includes this one after impl, which
         # gets the abstracts as well.
         rtl = super().output_data
+        cell = rtl.cell_name
         data = rtl.convert(
             LibData,
             netlist_files=_macro_netlists(rtl.macros) + [self.output_files[0]],
             netlist_incdirs=list(dict.fromkeys(d for m in rtl.macros for d in m.netlist_incdirs)),
             sdf_files={"default": self.output_files[1]},
             libs=list(rtl.libs),
+            # The netlist's top is the cell, elaborated with the parameters:
+            # what follows takes it as it is, and a parent instantiates it
+            top=cell, cell="", top_parameters={},
+            parameters=dict(rtl.top_parameters),
         )
         data.vrf_defines.append("NETLIST")
         if self._has_physical_libs:
-            data.layout_info   = os.path.join(self.outputdir, f"{self.data.top}.lef")
+            data.layout_info   = os.path.join(self.outputdir, f"{cell}.lef")
             data.liberty_files = {
-                corner: [os.path.join(self.outputdir, f"{self.data.top}_{corner}.lib")]
+                corner: [os.path.join(self.outputdir, f"{cell}_{corner}.lib")]
                 for corner in self._macro_corners
             }
             # What sign-off tools read the layout from, where the flow writes
             # it; a step that needs them checks for them when it runs
-            top = os.path.join(self.outputdir, self.data.top)
+            top = os.path.join(self.outputdir, cell)
             data.macros           = [m.copy() for m in rtl.macros]
             data.def_file         = f"{top}.def.gz"
             data.physical_lef     = f"{top}.libs.lef"

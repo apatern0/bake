@@ -63,6 +63,8 @@ A release need not have every view: one made for an early floorplan may hold onl
   "block": "core",
   "top": "core",
   "version": "20261118-edef189",
+  "cell": "core",
+  "parameters": {"WIDE": 1},
   "label": "routing in progress",
   "created": "2026-11-18T10:12:00+01:00",
   "project": {"name": "chip", "options": {"pixel_pitch": 100}},
@@ -84,7 +86,8 @@ A release need not have every view: one made for an early floorplan may hold onl
     "lvs_files": ["lvs/core.cdl"],
     "libs": ["stdcells"],
     "vrf_defines": ["NETLIST"],
-    "macros": [{"block": "frontend", "top": "frontend", "dir": "macros/frontend", "…": "…"}]
+    "macros": [{"block": "frontend", "top": "frontend", "cell": "frontend", "parameters": {},
+                "dir": "macros/frontend", "…": "…"}]
   },
   "placeholders": ["liberty_files.TT"],
   "checks": {
@@ -101,7 +104,8 @@ A release need not have every view: one made for an early floorplan may hold onl
 | Key | Meaning |
 |---|---|
 | `format` | The format's version; *bake* refuses one it does not know |
-| `block`, `top`, `version` | What the release is: the block, its top unit, the version |
+| `block`, `top`, `version` | What the release is: the block, its top unit, the version. The top of an implemented block is its cell, the module a design instantiates |
+| `cell`, `parameters` | The cell the block was implemented as (`block(cell=...)`; the same as `top`), and the values its RTL top's parameters were elaborated with (`block(parameters=...)`, `{}` for none). A release without them, from an older *bake*, is its `top` with none |
 | `label` | A note for people (`bake` shows it), with no effect |
 | `created` | When it was written (ISO 8601) |
 | `project` | The project it was built in and the values of its options: a build that uses the release must have the same |

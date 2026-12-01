@@ -85,6 +85,10 @@ class Release:
     top: str
     version: str
     format: int = FORMAT
+    # The implemented design's name, which a design instantiates (the top),
+    # and the parameters its RTL top was elaborated with
+    cell: str = ""
+    parameters: dict = field(default_factory=dict)
     label: str = ""
     created: str = ""
     project: dict = field(default_factory=lambda: {"name": "", "options": {}})
@@ -235,7 +239,8 @@ def copy_libdata(data: LibData, dest: Path, follow: Callable[[str], str] = os.pa
     for macro in data.macros:
         sub = Path("macros") / macro.block
         macro_data = copy_libdata(macro, dest / sub, follow)
-        macros.append({"block": macro.block, "top": macro.top, "dir": sub.as_posix(), **macro_data})
+        macros.append({"block": macro.block, "top": macro.top, "cell": macro.cell_name,
+                       "parameters": dict(macro.parameters), "dir": sub.as_posix(), **macro_data})
     out["macros"] = macros
     return out
 
@@ -243,7 +248,8 @@ def copy_libdata(data: LibData, dest: Path, follow: Callable[[str], str] = os.pa
 def libdata_to_json(data: LibData) -> dict:
     """data's views, absolute paths as they are, its libraries by name and
     its macros, recursively, for a publish flow (BAKE_PUBLISH_LIBDATA)."""
-    out: dict[str, Any] = {"block": data.block, "top": data.top}
+    out: dict[str, Any] = {"block": data.block, "top": data.top, "cell": data.cell_name,
+                           "parameters": dict(data.parameters)}
     for view in VIEWS.values():
         value = getattr(data, view.field)
         if isinstance(value, (dict, list)):
@@ -257,11 +263,13 @@ def libdata_to_json(data: LibData) -> dict:
 
 
 def libdata_from_dict(raw: dict, directory: Path, block: str, top: str,
-                      resolve_lib: Callable[[str], Any], owner: str) -> LibData:
+                      resolve_lib: Callable[[str], Any], owner: str,
+                      parameters: Optional[dict] = None) -> LibData:
     """The LibData of release data `raw` (copy_libdata's result) whose paths
     are relative to `directory`: paths made absolute, libraries resolved by
     name with resolve_lib (which raises for an unknown one), macros
-    recursively. `owner` names the release in messages."""
+    recursively. `top` is the cell it was released as, `parameters` those
+    its RTL was elaborated with. `owner` names the release in messages."""
     directory = Path(directory)
 
     def absolute(path: str) -> str:
@@ -292,12 +300,12 @@ def libdata_from_dict(raw: dict, directory: Path, block: str, top: str,
             ) from err
 
     macros = [
-        libdata_from_dict(m, directory / m["dir"], m["block"], m.get("top", ""), resolve_lib,
-                          f"{owner} (macro {m['block']})")
+        libdata_from_dict(m, directory / m["dir"], m["block"], m.get("cell") or m.get("top", ""), resolve_lib,
+                          f"{owner} (macro {m['block']})", m.get("parameters"))
         for m in raw.get("macros", [])
     ]
     return LibData(
-        block=block, block_dir=str(directory), top=top,
+        block=block, block_dir=str(directory), top=top, parameters=dict(parameters or {}),
         netlist_incdirs=[absolute(d) for d in raw.get("netlist_incdirs", [])],
         vrf_defines=list(raw.get("vrf_defines", [])),
         libs=libs, macros=macros, **fields,
@@ -501,7 +509,8 @@ def write_release(libdata: LibData, *, root: str, project: str, options: dict, v
             else:
                 shutil.copy2(report, tmp / "reports" / Path(report).name)
         rel = Release(
-            block=libdata.block, top=libdata.top, version=version, label=label,
+            block=libdata.block, top=libdata.top, cell=libdata.cell_name,
+            parameters=dict(libdata.parameters), version=version, label=label,
             created=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             project={"name": project, "options": dict(options)},
             recipe=recipe,

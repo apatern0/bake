@@ -35,6 +35,7 @@ import subprocess
 import glob
 import random
 import re
+import shlex
 import sys
 import shutil
 import xml.etree.ElementTree as ET
@@ -52,6 +53,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '-incdir ',
         'libfile': '-v ',
         'define': '-define ',
+        'param': ('-gpg', '%(top)s.%(name)s=>%(value)s'),
         'gui': '-gui -access +rwc',
         'nogui': '',
         'pre_run_function': cadence_pre_run_function,
@@ -70,6 +72,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '-incdir ',
         'libfile': '-v ',
         'define': '-define ',
+        'param': ('-gpg', '%(top)s.%(name)s=>%(value)s'),
         'gui': '-gui -access +rwc',
         'nogui': '',
         'pre_run_function': cadence_pre_run_function,
@@ -93,6 +96,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '-I',
         'libfile': '',
         'define': '-D',
+        'param': ('-P%(top)s.%(name)s=%(value)s',),
         'gui': '-D VCD',
         'nogui': '',
         'pre_run_function': None,
@@ -111,6 +115,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '-I',
         'libfile': '',
         'define': '-D',
+        'param': ('-G%(name)s=%(value)s',),
         'gui': '',
         'nogui': '',
         'pre_run_function': None,
@@ -129,6 +134,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '+incdir+',
         'libfile': '-v ',
         'define': '+define+',
+        'param': ('-pvalue+%(top)s.%(name)s=%(value)s',),
         'gui': '-kdb -debug_access+all',
         'nogui': '-R',
         'pre_run_function': None,
@@ -147,6 +153,7 @@ SIMULATOR_OPTIONS = {
         'incdir': '+incdir+',
         'libfile': '-v ',
         'define': '+define+',
+        'param': ('-G%(name)s=%(value)s',),
         'gui': '-gui',
         'nogui': '',
         'pre_run_function': None,
@@ -159,6 +166,22 @@ SIMULATOR_OPTIONS = {
                        'max': '+maxdelays'}
     }
 }
+
+
+def parameter_options(simulator, top, parameters):
+    """The options that set the simulation top's parameters: a bool is 1 or
+    0, a string a quoted string literal; each word of an option (a flag,
+    and its argument where the simulator takes one apart) shell-quoted."""
+    options = []
+    for name, value in parameters.items():
+        if isinstance(value, bool):
+            value = int(value)
+        if isinstance(value, str):
+            value = '"%s"' % value.replace('\\', '\\\\').replace('"', '\\"')
+        words = [w % {"top": top, "name": name, "value": value} for w in simulator['param']]
+        options.append(" ".join(shlex.quote(word) for word in words))
+    return options
+
 
 # Everything the simulator prints is appended here (and still shown), so the
 # pass/fail criteria can be checked against it after the run.
@@ -360,6 +383,7 @@ def main():
     BAKE_DESIGN_VERILOG_FILES = V["BAKE_DESIGN_VERILOG_FILES"]
     BAKE_INTERACTIVE = str(V["BAKE_INTERACTIVE"])
     BAKE_SIM_TOP = V["BAKE_SIM_TOP"]
+    BAKE_SIM_TOP_PARAMETERS = V.get("BAKE_SIM_TOP_PARAMETERS", {})
     BAKE_SIM_FILES = V["BAKE_SIM_FILES"]
     BAKE_LIB_VERILOG_FILES = V["BAKE_LIB_VERILOG_FILES"]
     BAKE_SIM_SIMULATOR = V["BAKE_SIM_SIMULATOR"]
@@ -439,6 +463,7 @@ def main():
     simulator_options.append(simulator['delay_opts'][BAKE_SIM_DELAY_CORNER])
     simulator_options.extend([simulator["incdir"] + incdir for incdir in BAKE_INCLUDE_DIRS])
     simulator_options.extend([simulator["define"] + define for define in BAKE_SIM_DEFINES])
+    simulator_options.extend(parameter_options(simulator, BAKE_SIM_TOP, BAKE_SIM_TOP_PARAMETERS))
     simulator_options.extend([simulator["libfile"] + libfile for libfile in BAKE_LIB_VERILOG_FILES])
 
     if simulator['pre_run_function'] is not None:
@@ -546,6 +571,7 @@ def main():
                           simulator['delay_opts'][BAKE_SIM_DELAY_CORNER]]
             build_opts += [simulator["incdir"] + incdir for incdir in BAKE_INCLUDE_DIRS]
             build_opts += [simulator["define"] + define for define in BAKE_SIM_DEFINES]
+            build_opts += parameter_options(simulator, BAKE_SIM_TOP, BAKE_SIM_TOP_PARAMETERS)
             build_opts += [simulator["libfile"] + libfile for libfile in BAKE_LIB_VERILOG_FILES]
             build_opts += sources + framework_build
             run_opts = [BAKE_SIM_OPTIONS, BAKE_RUN_OPTIONS]

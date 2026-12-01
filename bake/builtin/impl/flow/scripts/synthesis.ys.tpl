@@ -21,6 +21,9 @@
 script scripts/macros.ys
 
 read_verilog -sv $BAKE_INCLUDE_FLAGS $BAKE_DESIGN_VERILOG_FILES
+# The top's parameters (block(parameters=...)): run.py writes the chparam
+# calls into parameters.ys
+script scripts/parameters.ys
 hierarchy -check -top $BAKE_TOP
 
 # Generic synthesis down to the internal gate library, flattened so that
@@ -37,6 +40,10 @@ setundef -zero
 script scripts/tie_cells.ys
 opt_clean -purge
 
-write_verilog -noattr -noexpr output/${BAKE_TOP}_synth.v
-write_json output/$BAKE_TOP.json
+# The design is named after the cell (block(cell=...)): run.py writes the
+# rename into cell.ys when it is not the top
+script scripts/cell.ys
+
+write_verilog -noattr -noexpr output/${BAKE_CELL}_synth.v
+write_json output/$BAKE_CELL.json
 stat -liberty $BAKE_LIB_LIBERTY_FILES_TT

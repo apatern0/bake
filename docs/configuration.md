@@ -339,7 +339,7 @@ When *bake* processes `.tpl` files in a flow directory, it substitutes tokens of
 The same variables are written to `bake_vars.json` in the work directory, with list values kept
 as lists, for scripts that prefer to read them (see
 [`bake_vars.json`](custom_flows.md#reading-the-variables-from-a-script-bake_varsjson)). In the
-tables below, "list" values are space-joined in `.tpl` files.
+tables below, "list" values are space-joined in `.tpl` files; a dict is written there as JSON.
 
 ### Built-in variables (all steps)
 
@@ -348,7 +348,9 @@ Provided by the `Step` base class, so custom steps get them without overriding
 
 | Variable | Description |
 |----------|-------------|
-| `$BAKE_TOP` | Top-level module name of the current block |
+| `$BAKE_TOP` | Top-level module name of the current block; once implemented, its cell (the netlist's top module) |
+| `$BAKE_TOP_PARAMETERS` | The values the top's parameters are elaborated with, `{name: value}` (`block(parameters=...)`); `{}` for none, and for a netlist. A dict: read it from `bake_vars.json`, or in a [source template](manifest_design_model.md#source-templates) |
+| `$BAKE_CELL` | The name of the design the block's implementation writes (`block(cell=...)`, default the top): name the netlist's module, the abstracts and the layout after it ([Parameters and Cell](manifest_design_model.md#parameters-and-cell)) |
 | `$BAKE_BLOCK` | Name of the current block; for a [variant](manifest_design_model.md#variants), the block it copies |
 | `$BAKE_VARIANT` | The variant's name for a variant (`r1` of `top@r1`), empty otherwise |
 | `$BAKE_RECIPE` | Hyphen-separated recipe executed so far (e.g. `tmr-impl`) |
@@ -364,6 +366,7 @@ Provided by the `Step` base class, so custom steps get them without overriding
 | Variable | Description |
 |----------|-------------|
 | `$BAKE_SIM_TOP` | Verification top-level entity name |
+| `$BAKE_SIM_TOP_PARAMETERS` | The block's `$BAKE_TOP_PARAMETERS` when the simulation's top is the block's top (`vrf_top`, e.g. a bench block's testbench), `{}` otherwise: what the simulator sets on `$BAKE_SIM_TOP` (the built-in flow does, with each simulator's option) |
 | `$BAKE_SIM_FILES` | Space-separated list of all simulation source files |
 | `$BAKE_SIM_SIMULATOR` | Active simulator name |
 | `$BAKE_SIM_FRAMEWORK` | Verification framework (`""`, `"uvm"`, `"cocotb"`) |

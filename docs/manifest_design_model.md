@@ -16,7 +16,7 @@ works but is deprecated: it logs a warning and will be removed in a future major
 *bake*. The full syntax is:
 
 ```python
-block(name, desc, includes, top, rtl_files, rtl_incdirs, libs,
+block(name, desc, includes, top, parameters, cell, rtl_files, rtl_incdirs, libs,
       sdc_files, vcd_files, saif_files, release_recipe)
 ```
 
@@ -26,6 +26,11 @@ Arguments:
   * `desc` — human-readable description (optional, documentation only)
   * `includes` — blocks to inherit from (see [Inheritance](#inheritance)) — optional
   * `top` — name of the top-level Verilog module for this block
+  * `parameters` — values of the top's parameters, `{name: value}` (an `int`, `bool`, `float`
+    or `str` each), wherever a recipe on this block elaborates the top (see
+    [Parameters and Cell](#parameters-and-cell)) — optional
+  * `cell` — the name of the implemented design: the top module of the netlist its
+    implementation writes, and the cell of its abstracts and layout; default `top` — optional
   * `rtl_files` — Python list of RTL files (typically Verilog or SystemVerilog)
   * `rtl_incdirs` — Python list of include directory paths (relative or absolute) — optional
   * `libs` — Python list of *bake* library names (PDK cell libraries) — optional; a block that
@@ -39,6 +44,41 @@ Arguments:
 
 `block()` declares RTL only. A block implemented elsewhere is declared with
 [`macro()`](#macros), and a netlist argument given to `block()` is reported as such.
+
+### Parameters and Cell
+
+One RTL module can be implemented more than once, with other values of its parameters, as hard
+macros of different names, without a wrapper module: give each a block of its own that includes
+the RTL, sets the parameters and names the cell.
+
+```python
+block(name="lane", top="lane", rtl_files=["lane.sv"])      # module lane #(parameter bit WIDE = 0)
+block(name="lane_wide", top="lane", includes=["lane"], parameters={"WIDE": 1}, cell="lane_wide")
+block(name="lane_narrow", top="lane", includes=["lane"], parameters={"WIDE": 0}, cell="lane_narrow")
+
+block(name="pair", top="pair", rtl_files=["pair.sv"],    # instantiates lane_wide and lane_narrow
+      includes={"lane_wide": "impl", "lane_narrow": "impl"})
+```
+
+  * `parameters` apply wherever a step elaborates the block's top from its RTL: the block's
+    implementation, and a simulation whose top is the block's top (a bench block whose top is
+    the testbench sets the testbench's parameters). They do not apply where the block is
+    included as RTL, whose including block elaborates its own top and instantiates the module
+    with the values it chooses, nor to a netlist, which is elaborated already. They are never
+    inherited through `includes`.
+  * `cell` names what the implementation writes: the netlist's top module, the LEF macro, the
+    Liberty cell and the layout's cell, and the output files (`lane_wide.v`, `lane_wide.lef`).
+    Once implemented, the block's top *is* its cell: a block that includes `{"lane_wide":
+    "impl"}` instantiates `lane_wide`, and a step after `impl` gets `lane_wide` as `$BAKE_TOP`,
+    with no parameters left to set. A design that would hold two implemented blocks of the same
+    cell is refused.
+  * Both are inputs of the block's steps: changing them builds the block again, and the blocks
+    that include its implementation after it.
+  * Flows get them as `$BAKE_TOP_PARAMETERS` (a dict, `{}` when none) and `$BAKE_CELL`, and a
+    simulation gets `$BAKE_SIM_TOP_PARAMETERS` (see [Configuration](configuration.md#template-variables)).
+    A [source template](#source-templates) reads the dict, e.g.
+    `${BAKE_TOP_PARAMETERS.get("WIDE", 0)}`.
+  * A release records the cell and the parameters ([Release Format](release_format.md)).
 
 ## Manifest Conventions
 ### File References
@@ -110,6 +150,7 @@ item is the *child*. Inheritance rules are straightforward:
   * For primitive (string) fields such as `top`:
     * If the child specifies a value, it overrides any parent value.
     * If the child omits the field, the first parent's value is inherited.
+  * `parameters` and `cell` belong to the block that declares them and are never inherited.
   * For list fields such as `rtl_files`, parent and child lists are merged:
     * Parent elements are inserted before child elements.
     * Duplicates in the merged list are removed.
@@ -192,7 +233,9 @@ what the step needs: the built-in `impl` requires
 the sub-block's abstracts, which the built-in flow writes whenever the libraries provide LEF
 (synthesis-only runs produce a netlist but no macro). A block that instantiates a hard macro
 cannot override its parameters — the macro's ports are fixed — so instantiate it with its
-defaults. To implement the hierarchy flat instead, use the RTL form of the include.
+defaults; to implement it with other values, give it a block of its own with `parameters=` and
+`cell=` ([Parameters and Cell](#parameters-and-cell)) and instantiate that cell. To implement the
+hierarchy flat instead, use the RTL form of the include.
 
 ## Hierarchical RTL Designs
 Using inheritance, larger designs can be decomposed into smaller, reusable units. This keeps

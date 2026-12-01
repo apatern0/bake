@@ -54,6 +54,8 @@ def as_list(value):
 
 
 TOP            = V["BAKE_TOP"]
+CELL           = V["BAKE_CELL"]                 # the design's name: the top unless cell= names one
+PARAMETERS     = V["BAKE_TOP_PARAMETERS"]       # {name: value} of the top
 LIB_LIBERTY_TT = V["BAKE_LIB_LIBERTY_FILES_TT"]
 LIB_PHYSICAL   = V["BAKE_LIB_PHYSICAL"]
 
@@ -79,6 +81,27 @@ with open("scripts/macros.ys", "w") as macro_script:
     for lib_file in MACRO_LIBERTY_TT:
         macro_script.write(f"read_liberty -lib {lib_file}\n")
 
+
+def yosys_value(value):
+    """A parameter's value as chparam takes it: a string in double quotes,
+    a bool as 1 or 0."""
+    if isinstance(value, bool):
+        return str(int(value))
+    if isinstance(value, str):
+        return '"%s"' % value.replace('\\', '\\\\').replace('"', '\\"')
+    return str(value)
+
+
+# The top's parameters, set before the hierarchy is elaborated.
+with open("scripts/parameters.ys", "w") as param_script:
+    for name, value in PARAMETERS.items():
+        param_script.write(f"chparam -set {name} {yosys_value(value)} {TOP}\n")
+
+# The design takes the cell's name once synthesised.
+with open("scripts/cell.ys", "w") as cell_script:
+    if CELL != TOP:
+        cell_script.write(f"rename {TOP} {CELL}\n")
+
 # Translate the tie cells into Yosys's hilomap call; the synthesis script
 # sources the file, so no cells means no mapping.
 with open("scripts/tie_cells.ys", "w") as tie_script:
@@ -102,7 +125,7 @@ if not LIB_LIBERTY_TT:
     sys.exit(1)
 
 subprocess.run(["yosys", "-s", "scripts/synthesis.ys"], check=True)
-logger.info("Synthesis complete: output/%s_synth.v", TOP)
+logger.info("Synthesis complete: output/%s_synth.v", CELL)
 
 
 # ---------------------------------------------------------------------------
@@ -114,13 +137,13 @@ if not LIB_PHYSICAL:
     # step promises: the synthesised netlist and an SDF with no delays.
     logger.warning("No physical (LEF) files provided — skipping P&R, "
                    "using the synthesis netlist as the final netlist.")
-    shutil.copyfile(f"output/{TOP}_synth.v", f"output/{TOP}.v")
-    with open(f"output/{TOP}.sdf", "w") as sdf:
-        sdf.write(f'(DELAYFILE (SDFVERSION "3.0") (DESIGN "{TOP}") '
-                  f'(CELL (CELLTYPE "{TOP}") (INSTANCE)))\n')
+    shutil.copyfile(f"output/{CELL}_synth.v", f"output/{CELL}.v")
+    with open(f"output/{CELL}.sdf", "w") as sdf:
+        sdf.write(f'(DELAYFILE (SDFVERSION "3.0") (DESIGN "{CELL}") '
+                  f'(CELL (CELLTYPE "{CELL}") (INSTANCE)))\n')
     sys.exit(0)
 
 logger.info("=== Place-and-Route (OpenROAD) ===")
 
 subprocess.run(["openroad", "-exit", "scripts/place_and_route.tcl"], check=True)
-logger.info("P&R complete: output/%s.v, output/%s.sdf", TOP, TOP)
+logger.info("P&R complete: output/%s.v, output/%s.sdf", CELL, CELL)
