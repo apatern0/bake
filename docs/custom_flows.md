@@ -111,6 +111,7 @@ flow(
 | `corners` | List of `(name, description)` tuples declaring supported process corners. Used by the `impl` step. |
 | `simulation_frameworks` | List of `(name, description)` tuples for supported verification frameworks. |
 | `tpl_defaults` | Default values for the flow options the flow's scripts reference (see below). |
+| `output_data` | A function `(step, data) -> data` that extends or replaces what the step hands on (see [below](#extending-what-the-step-hands-on)). |
 
 ### The entry point
 
@@ -281,6 +282,34 @@ An option that has neither a default nor a project value is undefined, and a tem
 references it fails at expansion, so give every option the flow references a default.
 Simulator-specific options for a test belong in the test's `vrf_options` (they reach the
 built-in flow as `$BAKE_SIM_OPTIONS`), not in `flow_options`.
+
+## Extending What the Step Hands On
+
+A step hands on its data to the next step of the recipe and to the blocks that include it: the
+`impl` step, for example, hands on the netlist, the abstract and the timing models it declares.
+A flow that writes more than its step declares — a library of the block's layouts beside the
+abstract, say — hands it on with `output_data`, a function that gets the step and the data it
+hands on and returns that data, extended or replaced:
+
+```python
+def _with_library(step, data):
+    """In "library" mode the flow also writes output/<top>_lib/: hand it on with the abstract."""
+    if step.flow_options["mode"] == "library":
+        data.layout_info += " " + str(step.outputdir / f"{data.top}_lib")
+    return data
+
+flow(name="my_pnr", tpl_defaults={"mode": "abstract"}, output_data=_with_library)
+```
+
+- **It runs while the recipe is elaborated**, before the step runs: it decides from what is known
+  then — `step.flow_options` (the flow's `tpl_defaults` overlaid with
+  `config.<step>.flow_options`), `step.outputdir`, `step.config`, the data — never from what a
+  run wrote.
+- **What it adds under `step.outputdir` is an output of the step**, file or directory: a run that
+  does not leave it fails, and the step runs again when it goes missing.
+- **A release takes it like the step's own files.** A directory in `layout_info` is a library of
+  layouts, copied whole into the release's `lef/` (see [Release format](release_format.md)).
+- It returns data of the kind the step produces; returning nothing is an error.
 
 ## Sharing Flows Across Projects
 

@@ -3189,6 +3189,76 @@ def _writable(root):
         path.chmod(path.stat().st_mode | 0o200)
 
 
+# A flow that also writes a library directory, output/block_lib/, and hands
+# it on beside the block's layout when its option "library" is on.
+LIBRARY_FLOW = '''
+from bake import flow
+
+def _with_library(step, data):
+    if step.flow_options["library"]:
+        lib = str(step.outputdir / "block_lib")
+        data.layout_info = " ".join(filter(None, [data.layout_info, lib]))
+    return data
+
+flow(name="library_impl", corners=[("TC", "Typical Case")], run_cmd="run.sh", dir="library_impl",
+     tpl_defaults={"library": False}, output_data=_with_library)
+config.impl.flow = "library_impl"
+'''
+
+
+def _library_flow(writes_library=True, manifest=LIBRARY_FLOW):
+    flow = Path("library_impl")
+    flow.mkdir()
+    script = "#!/bin/sh\nset -e\nmkdir -p output\ntouch output/block.v output/block.sdf\n"
+    if writes_library:
+        script += "mkdir -p output/block_lib/cell\necho layout > output/block_lib/cell/layout.db\n"
+    (flow / "run.sh").write_text(script)
+    (flow / "run.sh").chmod(0o755)
+    Path("manifest").write_text(Path("manifest").read_text() + manifest)
+
+
+def test_flow_extends_output_data(bake, project, tmp_path):
+    """A flow's output_data hook adds to what its step hands on, here by a
+    flow option: the library directory reaches the release whole."""
+    project("release")
+    _library_flow()
+    assert not _publish(bake, tmp_path, "-o", "publish.name=p1")
+    rel = json.loads((tmp_path / "demo" / "sub" / "p1" / "release.json").read_text())
+    assert not rel["data"].get("layout_info")
+
+    Path("manifest").write_text(Path("manifest").read_text() + 'config.impl.flow_options = {"library": True}\n')
+    assert not _publish(bake, tmp_path, "-o", "publish.name=p2")
+    where = tmp_path / "demo" / "sub" / "p2"
+    rel = json.loads((where / "release.json").read_text())
+    assert rel["data"]["layout_info"] == "lef/block_lib"
+    assert (where / "lef" / "block_lib" / "cell" / "layout.db").read_text() == "layout\n"
+    _writable(tmp_path)
+
+
+def test_flow_output_data_is_an_output(bake, capfd, project):
+    """What the hook hands on from the output directory is an output of the
+    step: a run that does not leave it fails, and one where it went missing
+    runs again."""
+    project("release")
+    _library_flow(writes_library=False, manifest=LIBRARY_FLOW + 'config.impl.flow_options = {"library": True}\n')
+    assert bake.run(["sub", "impl"]) == 1
+    assert_in_stderr(capfd, "/sub/impl/output/block_lib")
+
+    Path("library_impl/run.sh").write_text(
+        "#!/bin/sh\nset -e\nmkdir -p output/block_lib\ntouch output/block.v output/block.sdf\n")
+    assert not bake.run(["sub", "impl"])
+    shutil.rmtree("work/sub/impl/output/block_lib")
+    assert not bake.run(["sub", "impl"])
+    assert Path("work/sub/impl/output/block_lib").is_dir()
+
+
+def test_flow_output_data_returns_data(bake, capfd, project):
+    project("release")
+    _library_flow(manifest=LIBRARY_FLOW.replace("    return data\n", "    pass\n"))
+    assert bake.run(["sub", "impl"]) == 1
+    assert_in_stderr(capfd, "its output_data returned nothing")
+
+
 def test_publish_external(bake, capfd, project, tmp_path):
     """bake adc publish makes a release of the files an external block's
     source file names, for the project's options; a parent then uses it."""

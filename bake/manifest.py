@@ -35,7 +35,7 @@ from abc import abstractmethod
 import os
 from pathlib import Path
 import re
-from typing import Any, ClassVar
+from typing import Any, Callable, ClassVar, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
@@ -180,6 +180,11 @@ class FlowSpec(BaseModel):
     # Defaults for the $BAKE_FLOW_OPT_<NAME> template variables the flow's
     # scripts reference; config.<step>.flow_options overrides them per project.
     tpl_defaults: dict = Field(default_factory=dict)
+    # What the step hands on, as the flow extends or replaces it:
+    # output_data(step, data) -> data, called while the recipe is elaborated
+    # (Step.handed_on). The paths it adds under the step's output directory
+    # are outputs of the step.
+    output_data: Optional[Callable[[Any, Any], Any]] = None
 
     def model_post_init(self, __context: Any) -> None:
         # `dir` is relative to the manifest registering the flow (the cwd
