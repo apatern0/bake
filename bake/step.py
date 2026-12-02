@@ -340,6 +340,38 @@ def output_root(manifest_dir) -> Path:
     return Path(manifest_dir) / "work"
 
 
+def _data_paths(data: "StepData") -> list[str]:
+    """The absolute paths data's fields name, in order: strings (several
+    words, as layout_info, are several paths), and those in lists and
+    dicts. The data nested in it (macros) is not looked into."""
+    found: list[str] = []
+
+    def walk(value):
+        if isinstance(value, str):
+            found.extend(w for w in value.split() if os.path.isabs(w))
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                walk(item)
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+
+    for f in dataclasses.fields(data):
+        walk(getattr(data, f.name))
+    return found
+
+
+def _is_within(path: str, directory: str) -> bool:
+    path = os.path.abspath(path)
+    return path != directory and os.path.commonpath([path, directory]) == directory
+
+
+def _produced(path: str) -> bool:
+    """Whether an output is there: a file, or a directory (a library a flow
+    hands on whole)."""
+    return Path(path).is_file() or Path(path).is_dir()
+
+
 def kind_names(kinds) -> str:
     """How a message names a tuple of StepData kinds: "rtl or lib"."""
     names = [k.kind for k in kinds]
@@ -573,7 +605,7 @@ class StepData:
                 dep_recipe = Recipe(dep_name, dep_recipe_str)
                 dep_recipe.elaborate(_visiting=visiting)
                 dependencies.append(dep_recipe)
-                data = dep_recipe.last_step.output_data
+                data = dep_recipe.last_step.handed_on
                 logging.debug(
                     "Include '%s/%s' resolved to outputdir: %s",
                     dep_name, dep_recipe_str, dep_recipe.last_step.outputdir,
@@ -909,17 +941,17 @@ class Step(ABC):
 
     def check_post(self):
         """Verify that expected output files were produced."""
-        missing = [f for f in self.output_files if not Path(f).is_file()]
+        missing = [f for f in self.expected_outputs if not _produced(f)]
         if missing:
             missing_str = "\n".join("   -" + f for f in missing)
             raise exceptions.BakeRuntimeError(
                 f"Step {self.recipe_path} for block {self.data.block} "
                 f"did not produce all required files:\n{missing_str}"
             )
-        if self.output_files:
+        if self.expected_outputs:
             logging.debug(
                 "Step '%s' post-check passed (%d output files verified)",
-                self.recipe_path, len(self.output_files),
+                self.recipe_path, len(self.expected_outputs),
             )
 
     def clean(self) -> None:
@@ -939,6 +971,56 @@ class Step(ABC):
     @abstractmethod
     def output_files(self):
         """List of output files produced by this step."""
+
+    @property
+    def flow_options(self) -> dict:
+        """The flow's options for this step: the flow's tpl_defaults overlaid
+        with config.<step>.flow_options. A dict option merges key by key, so
+        that every key the flow declares stays defined."""
+        options = dict(self.flow.tpl_defaults)
+        for name, value in (getattr(self.config, "flow_options", None) or {}).items():
+            if isinstance(value, dict) and isinstance(options.get(name), dict):
+                options[name] = {**options[name], **value}
+            else:
+                options[name] = value
+        return options
+
+    def _flow_extended(self) -> tuple[StepData, list[str]]:
+        """(output_data as the flow extends it, the paths the flow added
+        under the output directory)."""
+        data = self.output_data
+        try:
+            hook = self.flow.output_data
+        except exceptions.BakeRuntimeError:
+            hook = None  # a step without a flow (release)
+        if hook is None:
+            return data, []
+        before = set(_data_paths(data))
+        extended = hook(self, data)
+        if extended is None:
+            raise exceptions.BakeManifestError(
+                f"Flow '{self.flow.name}': its output_data returned nothing for step "
+                f"{self.recipe_path} of block '{self.data.block}'; it returns the data it is given, "
+                f"changed or not."
+            )
+        outputdir = os.path.abspath(self.outputdir)
+        added = [p for p in dict.fromkeys(_data_paths(extended))
+                 if p not in before and _is_within(p, outputdir)]
+        return extended, added
+
+    @property
+    def handed_on(self) -> StepData:
+        """What the step hands on to the next step or to the block that
+        includes it: output_data, extended or replaced by the flow's
+        output_data hook (FlowSpec.output_data)."""
+        return self._flow_extended()[0]
+
+    @property
+    def expected_outputs(self) -> list[str]:
+        """What a run must leave: output_files, and the paths the flow's
+        output_data hook hands on from the output directory (files or
+        directories)."""
+        return list(dict.fromkeys([*self.output_files, *self._flow_extended()[1]]))
 
     def dry_run_note(self) -> str:
         """What a dry run says about the step besides whether it would run."""
@@ -1075,11 +1157,12 @@ class Step(ABC):
             if len(files) > 5:
                 info("   - …")
 
-        if not self.output_files:
+        outputs = self.expected_outputs
+        if not outputs:
             logging.debug("Step '%s' declares no output files; will always run.", self.name)
             return "no output files declared"
 
-        output_missing = [f for f in self.output_files if not Path(f).is_file()]
+        output_missing = [f for f in outputs if not _produced(f)]
         if output_missing:
             count = len(output_missing)
             info(
@@ -1104,7 +1187,7 @@ class Step(ABC):
             info("Step '%s' was built with a different %s.", self.name, what)
             return f"{what} changed"
 
-        oldest_out  = min(self.output_files, key=lambda f: Path(f).lstat().st_mtime)
+        oldest_out  = min(outputs, key=lambda f: Path(f).lstat().st_mtime)
         oldest_mtime = Path(oldest_out).lstat().st_mtime
         oldest_time  = datetime.datetime.fromtimestamp(oldest_mtime)
         newer_files  = [f for f in self.source_files if Path(f).stat().st_mtime > oldest_mtime]
@@ -1209,13 +1292,7 @@ class Step(ABC):
         # What the cells of the block's libraries are for (lib(cells=...))
         tpl_dict.update(cell_role_vars(getattr(self.data, "libs", [])))
 
-        flow_options = dict(self.flow.tpl_defaults)
-        for opt_name, opt_val in (getattr(self.config, "flow_options", None) or {}).items():
-            if isinstance(opt_val, dict) and isinstance(flow_options.get(opt_name), dict):
-                flow_options[opt_name] = {**flow_options[opt_name], **opt_val}
-            else:
-                flow_options[opt_name] = opt_val
-        for opt_name, opt_val in flow_options.items():
+        for opt_name, opt_val in self.flow_options.items():
             if isinstance(opt_val, dict):
                 for key, val in opt_val.items():
                     tpl_dict[f"BAKE_FLOW_OPT_{opt_name.upper()}_{key.upper()}"] = val
@@ -1904,12 +1981,14 @@ class Recipe:
             step.check_kind()
             step.check_pre()
 
-            running_data = step.output_data
+            running_data = step.handed_on
             expected = step.produces or type(step.data)
             if not isinstance(running_data, expected):
+                hook = getattr(step.flow, "output_data", None) if step.is_available() else None
+                source = f"its flow's ('{step.flow.name}') output_data" if hook else "its output_data"
                 raise exceptions.BakeInternalError(
-                    f"Step '{step_name}' produces {expected.kind or 'StepData'} data, but its "
-                    f"output_data is {type(running_data).__name__}."
+                    f"Step '{step_name}' produces {expected.kind or 'StepData'} data, but "
+                    f"{source} gives {type(running_data).__name__}."
                 )
             self.steps.append(step)
             self.data.append(running_data)
