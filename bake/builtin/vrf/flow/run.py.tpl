@@ -471,7 +471,10 @@ def main():
 
     if gui:
         simulator_options.append(simulator["gui"])
-    else:
+    elif BAKE_SIM_FRAMEWORK != "cocotb":
+        # cocotb runs the simulator itself, after the build (its Makefile.sim):
+        # a compile-and-run option (vcs -R) would also start it at build time,
+        # without the cocotb environment (COCOTB_TEST_MODULES unset).
         simulator_options.append(simulator["nogui"])
 
     def link_sdf(sdf_file):
