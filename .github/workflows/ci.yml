@@ -55,7 +55,7 @@ jobs:
 
   sky130:
     # The impl step's reference flow end to end on an open PDK: Yosys,
-    # OpenROAD and Icarus from conda (litex-hub; fmt 8 is what the OpenROAD
+    # OpenROAD and Icarus from conda, and Verilator for the lint step's flow (litex-hub; fmt 8 is what the OpenROAD
     # build links against), the PDK fetched with ciel and cached. bake itself
     # depends on none of this; they are test fixtures.
     runs-on: ubuntu-latest
@@ -71,16 +71,16 @@ jobs:
           python-version: "3.10"
           channels: litex-hub,conda-forge
           activate-environment: eda
-      - name: Install Yosys, OpenROAD and Icarus Verilog
-        run: conda install -y openroad yosys iverilog "fmt=8"
+      - name: Install Yosys, OpenROAD, Icarus Verilog and Verilator
+        run: conda install -y openroad yosys iverilog verilator "fmt=8"
       - uses: actions/cache@v6
         with:
           path: ${{ env.PDK_ROOT }}
           key: sky130-${{ hashFiles('test/pdk/fetch_sky130.sh') }}
       - run: pip install -e ".[test]"
       - run: test/pdk/fetch_sky130.sh
-      - run: yosys -V && openroad -version && iverilog -V | head -1
-      - run: python -m pytest -k sky130 -rs
+      - run: yosys -V && openroad -version && iverilog -V | head -1 && verilator --version
+      - run: python -m pytest -k "sky130 or with_verilator" -rs
 
   docs:
     runs-on: ubuntu-latest

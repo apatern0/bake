@@ -1,0 +1,35 @@
+# Copyright 2026 Andrea Paterno'
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# The lint step on a counter: its unused signal is waived (counter.vlt), its
+# truncating assignment stays a warning, the vendor model it instantiates is
+# a black box, and counter_setup.tcl is for another flow. counter_wide is a
+# block of its own, with a parameter: counter's waivers are not its; broken
+# does not parse. fake_bin/ holds a stand-in verilator that records its arguments.
+# pylint: disable=undefined-variable
+import os
+
+from bake import block
+
+block(name="vendor_model", top="vendor_model", rtl_files=["rtl/vendor_model.sv"])
+block(name="counter", top="counter", rtl_files=["rtl/counter.sv"], includes=["vendor_model"])
+block(name="counter_wide", top="counter", includes=["counter"], parameters={"WIDTH": 8})
+block(name="broken", top="broken", rtl_files=["rtl/broken.sv"])
+block(name="no_rtl", top="no_rtl")
+
+config.lint.waivers["counter"] = [os.path.abspath("counter.vlt")]
+config.lint.setup["*"] = [os.path.abspath("counter_setup.tcl")]
+config.lint.bbox["counter"] = ["vendor_model"]
+config.lint.defines = ["LINT"]

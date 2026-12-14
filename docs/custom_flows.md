@@ -445,6 +445,26 @@ Write it as the run goes, so that a run that fails still reports how far it got.
 vrf flow writes one in the test's directory: whether the test passed, the seed, and the
 simulator output to read.
 
+## Writing a Lint Flow
+
+The [lint](manifest_design_model.md#linting-a-block) step hands its flow the block's sources and
+the rule, setup and waiver files for the block (see
+[Configuration](configuration.md#built-in-variables-lint-step)). A flow for another tool:
+
+- reads, among the rule, setup and waiver files, those of its tool's format, picked by suffix,
+  and lists the others in its report as not read, without failing: they are another flow's;
+- reads the rules before the analysis, the setup once the design is elaborated and the waivers
+  once the checks are known, where its tool has such stages;
+- writes `lint.md` in `$BAKE_LINT_OUTDIR`, the findings for a person to read, and
+  [`summary.json`](#reporting-a-run-summaryjson) in `$BAKE_LINT_WORKDIR`, with its counts as
+  `metrics`;
+- exits nonzero on an error no waiver covers, and with `$BAKE_LINT_STRICT` on a warning too, and
+  when its tool did not run to its report.
+
+Options of the tool that a project chooses (which of its checks run, how long a proof may take)
+are the flow's options (`tpl_defaults`, `config.lint.flow_options`). The built-in flow,
+`bake/builtin/lint/flow/verilator/run.py`, is the example to start from.
+
 ## Writing a Sweep Flow
 
 The [sweep](manifest_design_model.md#sweeps) step hands its flow every variant ready to start, in

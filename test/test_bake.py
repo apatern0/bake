@@ -79,6 +79,11 @@ iverilog_required = pytest.mark.skipif(
     reason="iverilog not available"
 )
 
+verilator_required = pytest.mark.skipif(
+    shutil.which("verilator") is None,
+    reason="verilator not available"
+)
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1125,7 +1130,7 @@ def test_sweep_of_a_vrf_recipe(bake, project, monkeypatch, tmp_path):
      "options=: 'x' is not of the form"),
     ('sweep(name="s", target="dut", recipe="impl", includes=["dut"], variants={"a": []})', "a sweep includes nothing"),
     ('sweep(name="s", target="nodut", recipe="impl", variants={"a": []})', "target 'nodut' is not a block"),
-    ('sweep(name="s", target="dut", recipe="lint", variants={"a": []})', "names unknown step 'lint'"),
+    ('sweep(name="s", target="dut", recipe="fuzz", variants={"a": []})', "names unknown step 'fuzz'"),
     ('sweep(name="s", target="widths", recipe="impl", variants={"a": []})', "target 'widths' is a sweep()"),
 ])
 def test_sweep_declaration_errors(bake, capfd, project, declaration, message):
@@ -1620,6 +1625,98 @@ def test_portscheck_compares_a_blocks_views(bake, capfd, project):
     # A block with one view has nothing to compare
     assert bake.run(["adc", "portscheck", "-n"])
     assert_in_stderr(capfd, "fewer than two views of the top cell to compare (it has: lef)")
+
+
+def _fake_verilator(monkeypatch, project_dir, output="", code=0):
+    monkeypatch.setenv("PATH", f"{project_dir / 'fake_bin'}:{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_LINT_OUTPUT", output)
+    monkeypatch.setenv("FAKE_LINT_EXIT", str(code))
+
+
+def test_lint_hands_the_flow_the_block_and_its_files(bake, capfd, project, monkeypatch):
+    """lint gives its flow the block's sources, defines, parameters and the
+    rule, setup and waiver files for the block ("*" first); the built-in
+    flow passes the .vlt files to Verilator and lists the others as not
+    read, and hands the RTL on."""
+    _fake_verilator(monkeypatch, project("lint"))
+    assert not bake.run(["counter", "lint"])
+    out = Path("work/counter/lint/output")
+    args = (out / "verilator.args").read_text().splitlines()
+    assert args[:4] == ["--lint-only", "-Wno-fatal", "--top-module", "counter"]
+    # The .vlt files go ahead of the sources: older Verilators apply one only to
+    # the files read after it
+    vlts = [a for a in args if a.endswith(".vlt") and not a.endswith("/waivers.vlt")]
+    assert [Path(a).name for a in vlts] == ["counter.vlt", "bbox.vlt"]
+    assert args.index(vlts[-1]) < args.index("-f")
+    assert not any(a.endswith(".tcl") for a in args)
+    files = (out / "files.f").read_text().splitlines()
+    assert files[0] == "+define+LINT"
+    assert [Path(f).name for f in files[1:]] == ["vendor_model.sv", "counter.sv"]
+    assert 'lint_off -file "' in (out / "bbox.vlt").read_text()
+    assert "counter_setup.tcl" in (out / "lint.md").read_text()
+    summary = json.loads(Path("work/counter/lint/summary.json").read_text())
+    assert summary["status"] == "passed"
+    assert summary["notes"][0].startswith("not read: ") and summary["notes"][0].endswith("counter_setup.tcl")
+    variables = json.loads(Path("work/counter/lint/bake_vars.json").read_text())
+    assert [Path(f).name for f in variables["BAKE_LINT_SETUP"]] == ["counter_setup.tcl"]
+    assert [Path(f).name for f in variables["BAKE_LINT_WAIVERS"]] == ["counter.vlt"]
+    assert variables["BAKE_LINT_BBOX"] == ["vendor_model"]
+
+    # A block of its own: its parameters, none of counter's waivers
+    assert not bake.run(["counter_wide", "lint"])
+    args = Path("work/counter_wide/lint/output/verilator.args").read_text().splitlines()
+    assert "-GWIDTH=8" in args
+    assert not any(a.endswith("counter.vlt") for a in args)
+
+
+def test_lint_fails_on_an_error_and_with_strict_on_a_warning(bake, capfd, project, monkeypatch):
+    """The built-in flow fails on Verilator's errors, on a run that exits
+    nonzero without one, and with lint.strict on a warning too."""
+    path = project("lint")
+    warning = "%Warning-WIDTHTRUNC: /x/counter.sv:18:5: Operator ASSIGNDLY expects 4 bits\\n" \
+              "    : ... note: In instance 'counter'\\n"
+    _fake_verilator(monkeypatch, path, warning)
+    assert not bake.run(["counter", "lint"])
+    assert_in_stderr(capfd, "PASSED: 0 error(s), 1 warning(s)")
+    report = Path("work/counter/lint/output/lint.md").read_text()
+    assert "| WIDTHTRUNC | counter.sv:18 | counter | Operator ASSIGNDLY expects 4 bits |" in report
+    assert bake.run(["counter", "lint", "-f", "-o", "lint.strict=True"])
+    assert_in_stderr(capfd, "(warnings fail: strict)")
+
+    _fake_verilator(monkeypatch, path, "%Error: /x/counter.sv:3:1: syntax error\\n"
+                                       "%Error: Exiting due to 1 error(s)\\n", code=1)
+    assert bake.run(["counter", "lint", "-f"])
+    assert_in_stderr(capfd, "FAILED: 1 error(s), 0 warning(s)")
+    summary = json.loads(Path("work/counter/lint/summary.json").read_text())
+    assert summary["error"] == "counter.sv:3: syntax error"
+
+    _fake_verilator(monkeypatch, path, "", code=2)
+    assert bake.run(["counter", "lint", "-f"])
+    assert_in_stderr(capfd, "verilator exited with 2 and reported no error")
+
+
+def test_lint_refuses_a_block_without_rtl_or_with_a_missing_file(bake, capfd, project):
+    project("lint")
+    assert bake.run(["no_rtl", "lint", "-n"])
+    assert_in_stderr(capfd, "Step lint for block 'no_rtl': the block has no RTL files.")
+    assert bake.run(["counter", "lint", "-n", "-o", "lint.rules=rules.vlt"])
+    assert_in_stderr(capfd, "config.lint.rules names rules.vlt, which is not an absolute path")
+    assert bake.run(["counter", "lint", "-n", "-o", "lint.rules=/nonexistent/rules.vlt"])
+    assert_in_stderr(capfd, "config.lint.rules names /nonexistent/rules.vlt, which does not exist.")
+
+
+@verilator_required
+def test_lint_with_verilator(bake, capfd, project):
+    """Verilator itself: the waiver holds, the black box's warnings are not
+    reported, a file that does not parse is an error."""
+    project("lint")
+    assert not bake.run(["counter", "lint"])
+    report = Path("work/counter/lint/output/lint.md").read_text()
+    assert "WIDTHTRUNC" in report
+    assert "'spare'" not in report and "vendor_model" not in report
+    assert "lint_off -rule WIDTHTRUNC" in Path("work/counter/lint/output/waivers.vlt").read_text()
+    assert bake.run(["broken", "lint"])
+    assert_in_stderr(capfd, "FAILED: 1 error(s)")
 
 
 @pytest.mark.parametrize("manifest, message", [

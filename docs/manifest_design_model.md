@@ -264,6 +264,47 @@ in the runnable block listing and cannot be used as the target of a recipe. This
 useful as shared containers that can be referenced via `includes` without polluting the
 command-line target list.
 
+## Linting a Block
+The `lint` step checks a block's RTL without simulating it, and hands the RTL on unchanged, so it
+goes in front of other steps:
+
+```shell
+bake core lint
+bake core lint-vrf -t core_smoke     # simulate only RTL that lints
+```
+
+It hands its flow the block's sources (its RTL, the netlists of the implemented blocks it
+includes and its libraries' cell models, both as libraries), its top and parameters, and three
+kinds of files written for the flow's tool:
+
+| Files | What they hold | Set in |
+|---|---|---|
+| rules | which checks run and how severe they are: the project's policy | `config.lint.rules` |
+| setup | what the design is to the tool: clocks, resets, constants, constraints | `config.lint.setup[block]` |
+| waivers | findings accepted, each with its reason | `config.lint.waivers[block]` |
+
+Setup and waivers are kept per block, and under `"*"` for every block. Give them as absolute
+paths, so that the manifest that sets them decides where they are:
+
+```python
+import os
+config.lint.rules = [os.path.abspath("lint/rules.vlt")]
+config.lint.waivers["core"] = [os.path.abspath("lint/core.vlt")]
+config.lint.bbox["core"] = ["vendor_ram"]       # its findings are not reported
+```
+
+Each flow reads the files of its own format, picked by their suffix, and lists the others in its
+report as not read. A project, or a library it loads, can therefore keep files for several
+lint flows side by side: a library that ships the description of its synchronizers for one tool
+adds it to `config.lint.setup["*"]`, and the blocks linted with another flow are not affected.
+
+The built-in flow runs [Verilator](https://github.com/verilator/verilator)'s lint
+(`verilator --lint-only -Wall`) and reads Verilator configuration files (`.vlt`): rules and
+waivers are `lint_off` lines. It writes `lint.md` in the step's output directory, with every
+finding, and `waivers.vlt`, a waiver for each warning to copy from; it fails on an error, and with
+`config.lint.strict` on a warning too. Another tool is another flow (`config.lint.flow`; see
+[Writing a Lint Flow](custom_flows.md#writing-a-lint-flow)).
+
 ## Macros
 The `macro()` function declares an implemented block — a hard macro, digital or analog, whose
 netlist and abstracts come from elsewhere — by the same files as a [library](#libraries):
