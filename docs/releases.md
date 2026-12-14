@@ -45,6 +45,18 @@ title. A pull request title is therefore a plain sentence ("Count UVM errors of 
 more"), not a Conventional Commits line, which release-please would list a second time; the
 *PR title* check rejects one.
 
+## [2.3.0](https://github.com/apatern0/bake/compare/v2.2.0...v2.3.0) (2026-12-14)
+
+
+### Features
+
+* **lint:** add a lint step, with Verilator's lint as its flow ([44c241c](https://github.com/apatern0/bake/commit/44c241c9943c4a2d72daa5131817b57bb0ad27fa))
+
+
+### Bug Fixes
+
+* **lint:** pass Verilator the configuration files ahead of the sources ([735de7d](https://github.com/apatern0/bake/commit/735de7d8392bea81b5628504405f33347d2a12b0))
+
 ## [2.2.0](https://github.com/apatern0/bake/compare/v2.1.0...v2.2.0) (2026-12-02)
 
 
