@@ -1,0 +1,6 @@
+#!/bin/bash
+# Stand-in for Verilator: records its arguments, one per line, and prints the
+# findings given in FAKE_LINT_OUTPUT; exits with FAKE_LINT_EXIT (0).
+printf '%s\n' "$@" > verilator.args
+printf '%b' "${FAKE_LINT_OUTPUT:-}"
+exit "${FAKE_LINT_EXIT:-0}"

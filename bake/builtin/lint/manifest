@@ -1,0 +1,171 @@
+# Copyright 2026 Andrea Paterno'
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The lint step: static checks of a block's RTL.
+
+The step hands its flow the block's sources (its RTL, the netlists of the
+implemented blocks it includes, its libraries' cell models), its top and
+parameters, and three kinds of files written for the flow's tool:
+
+- rules (config.lint.rules): which checks run and how severe they are, the
+  project's policy;
+- setup (config.lint.setup): what the design is to the tool (clocks,
+  resets, constants, constraints);
+- waivers (config.lint.waivers): findings accepted, each with its reason.
+
+Setup and waivers are kept per block, "*" for every block. Each flow reads
+the files of its own format, picked by suffix, and lists the others in its
+report as not read: a project, or a library it loads, can keep files for
+several flows side by side. The built-in flow runs Verilator's lint and
+reads Verilator configuration files (.vlt).
+
+The flow writes lint.md in the step's output directory and summary.json in
+its work directory, and fails on an error no waiver covers, with
+config.lint.strict on a warning too. The step hands the RTL on unchanged, so
+it goes in front of other steps:
+
+    bake core lint
+    bake core lint-vrf -t core_smoke
+"""
+
+import os
+
+from bake import file_utils
+from bake.exceptions import BakeManifestError
+from bake.manifest import FlowSpec
+from bake.step import RtlData, Step
+
+FlowSpec(
+    name="builtin_lint_flow",
+    desc="Lints a block's RTL with Verilator (--lint-only)",
+    dir="flow/verilator",
+    run_cmd="run.py",
+    tpl_defaults={
+        # -Wall: every warning, those of style included
+        "all_warnings": True,
+    },
+)
+
+
+# `config` is provided by bake; a config section needs no methods.
+# pylint: disable=undefined-variable,too-few-public-methods
+class LintConfig(config.FixedSchemaAttributes):
+    def __init__(self):
+        self.tpl_dict     = config.TemplateDictionary()
+        self.flow         = config.option(
+            None, "Flow that lints the block, by name; the built-in one when unset", kind=str)
+        self.flow_options = config.option({}, "Options of the lint flow ($BAKE_FLOW_OPT_*)")
+        self.rules        = config.option(
+            [], "Files of rule settings, in the flow's format: which checks run, how severe")
+        self.setup        = config.option(
+            {}, 'Files describing the design to the tool, {block: [files]}, "*" for every block')
+        self.waivers      = config.option(
+            {}, 'Files of accepted findings, {block: [files]}, "*" for every block')
+        self.bbox         = config.option(
+            {}, 'Modules whose findings are not reported, {block: [modules]}, "*" for every block')
+        self.defines      = config.option([], "Preprocessor defines of the analysis (NAME or NAME=VALUE)")
+        self.options      = config.option([], "Command-line options of the flow's tool")
+        self.strict       = config.option(False, "Fail on warnings too")
+
+
+config.register("lint", LintConfig())
+
+
+class LintStep(Step):
+    """Lints the block's RTL; hands the RTL on."""
+
+    name = "lint"
+    default_flow = "builtin_lint_flow"
+    consumes = (RtlData,)
+    produces = RtlData
+
+    def _per_block(self, option: dict) -> list:
+        """The entries of a {block: [...]} option for this block: "*" first.
+        A variant is its base block."""
+        block = self.data.base_block or self.data.block
+        return list(option.get("*", [])) + list(option.get(block, []))
+
+    @property
+    def _setup_files(self) -> list:
+        return self._per_block(self.config.setup)
+
+    @property
+    def _waiver_files(self) -> list:
+        return self._per_block(self.config.waivers)
+
+    @property
+    def _rule_files(self) -> list:
+        return list(self.config.rules)
+
+    @property
+    def _macro_files(self) -> list:
+        return [f for m in self.data.macros for f in m.netlist_files]
+
+    @property
+    def _lib_files(self) -> list:
+        return [f for lib in self.data.libs for f in lib.netlist_files]
+
+    @property
+    def _incdirs(self) -> list:
+        dirs = list(self.data.rtl_incdirs)
+        dirs += [d for m in self.data.macros for d in m.netlist_incdirs]
+        dirs += [d for lib in self.data.libs for d in lib.netlist_incdirs]
+        return list(dict.fromkeys(dirs))
+
+    def check_pre(self):
+        where = f"Step lint for block '{self.data.block}'"
+        if not self.data.top:
+            raise BakeManifestError(f"{where}: the block has no top to elaborate.")
+        if not self.data.rtl_files:
+            raise BakeManifestError(f"{where}: the block has no RTL files.")
+        for option, files in (("rules", self._rule_files), ("setup", self._setup_files),
+                              ("waivers", self._waiver_files)):
+            for f in files:
+                if not os.path.isabs(f):
+                    raise BakeManifestError(
+                        f"{where}: config.lint.{option} names {f}, which is not an absolute path: "
+                        f"give it as os.path.abspath(...) in the manifest that sets it.")
+                if not os.path.isfile(f):
+                    raise BakeManifestError(f"{where}: config.lint.{option} names {f}, which does not exist.")
+
+    @property
+    def source_files(self):
+        return (list(self.data.rtl_files) + self._macro_files + self._lib_files + self._rule_files
+                + self._setup_files + self._waiver_files + file_utils.files_from_folder(self.flowdir))
+
+    @property
+    def output_files(self):
+        return [str(self.outputdir / "lint.md"), str(self.workdir / "summary.json")]
+
+    def build_tpl_dict(self):
+        tpl = super().build_tpl_dict()
+        tpl["BAKE_LINT_RTL_FILES"]   = list(self.data.rtl_files)
+        tpl["BAKE_LINT_MACRO_FILES"] = self._macro_files
+        tpl["BAKE_LINT_LIB_FILES"]   = self._lib_files
+        tpl["BAKE_LINT_INCDIRS"]     = self._incdirs
+        tpl["BAKE_LINT_DEFINES"]     = list(self.config.defines)
+        tpl["BAKE_LINT_RULES"]       = self._rule_files
+        tpl["BAKE_LINT_SETUP"]       = self._setup_files
+        tpl["BAKE_LINT_WAIVERS"]     = self._waiver_files
+        tpl["BAKE_LINT_BBOX"]        = list(dict.fromkeys(self._per_block(self.config.bbox)))
+        tpl["BAKE_LINT_OPTIONS"]     = list(self.config.options)
+        tpl["BAKE_LINT_STRICT"]      = bool(self.config.strict)
+        tpl["BAKE_LINT_OUTDIR"]      = str(self.outputdir)
+        tpl["BAKE_LINT_WORKDIR"]     = str(self.workdir)
+        return tpl
+
+    def dry_run_note(self) -> str:
+        files = len(self._rule_files) + len(self._setup_files) + len(self._waiver_files)
+        return f"{len(self.data.rtl_files)} RTL file(s), {files} rule, setup and waiver file(s)"

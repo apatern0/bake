@@ -22,6 +22,8 @@ macro(name="adc", top="adc", layout_info="adc.lef")   # a LEF only: include it a
                                         # which writes its Verilog and Liberty (config.blackbox)
 # bake <block> [<recipe>-]portscheck checks that a block's LEF, Liberty, netlist and LVS netlist
 # agree on its ports (config.portscheck.waive accepts findings)
+# bake <block> lint[-<recipe>] lints the RTL and hands it on: Verilator by default (config.lint.flow);
+# config.lint.rules, .setup[block], .waivers[block] are files in the flow's format, absolute paths
 lib(name="stdcells", liberty_files={"TT": "tt.lib"}, layout_info="cells.lef",
     cells={"site": "core", "filler": ["FILL4", "FILL1"], "tie_hi": ("TIEH", "Z")})  # roles: cells flows insert
 env(name="core_env", target="core", vrf_top="tb", vrf_files=["tb.sv"], default_sim="icarus")

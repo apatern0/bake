@@ -281,6 +281,23 @@ What `blackbox` writes for a macro that has a LEF only (see
 | `flow` | built-in | The flow that writes the views; the built-in one uses `bake.lef`. |
 | `flow_options` | `{}` | Options of the blackbox flow (`$BAKE_FLOW_OPT_*`). |
 
+### `config.lint`
+What `lint` checks a block's RTL against (see
+[Linting a Block](manifest_design_model.md#linting-a-block)). The files are in the flow's own
+format, absolute paths.
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `rules` | `[]` | Files of rule settings: which checks run and how severe they are. |
+| `setup` | `{}` | Files describing the design to the tool (clocks, resets, constants), `{block: [files]}`, `"*"` for every block. |
+| `waivers` | `{}` | Files of accepted findings, `{block: [files]}`, `"*"` for every block. |
+| `bbox` | `{}` | Modules whose findings are not reported, `{block: [modules]}`, `"*"` for every block. |
+| `defines` | `[]` | Preprocessor defines of the analysis, `NAME` or `NAME=VALUE`. |
+| `options` | `[]` | Command-line options of the flow's tool. |
+| `strict` | `False` | Fail on warnings too. |
+| `flow` | built-in | The flow that lints the block; the built-in one runs Verilator. |
+| `flow_options` | `{}` | Options of the lint flow (`$BAKE_FLOW_OPT_*`); the built-in flow's `all_warnings` (`True`) turns on every warning, those of style included (`-Wall`). |
+
 ### `config.portscheck`
 How `portscheck` judges a block's views (see
 [Checking that a macro's views agree](manifest_design_model.md#checking-that-a-macros-views-agree)).
@@ -428,6 +445,22 @@ Provided by the `Step` base class, so custom steps get them without overriding
 | `$BAKE_BLACKBOX_LIBERTY` | The Liberty file to write, or empty when the macro has Liberty files |
 | `$BAKE_BLACKBOX_PINS` | `config.blackbox.pins` of the block (`{}` when it has none) |
 | `$BAKE_BLACKBOX_SUPPLIES` | `config.blackbox.supplies` |
+
+### Built-in variables (lint step)
+
+| Variable | Description |
+|----------|-------------|
+| `$BAKE_LINT_RTL_FILES` | The block's RTL files, in compilation order |
+| `$BAKE_LINT_MACRO_FILES` | Netlists of the implemented blocks it includes |
+| `$BAKE_LINT_LIB_FILES` | Cell models of its libraries |
+| `$BAKE_LINT_INCDIRS` | Include directories of all three |
+| `$BAKE_LINT_DEFINES` | `config.lint.defines` |
+| `$BAKE_LINT_RULES` | `config.lint.rules` |
+| `$BAKE_LINT_SETUP`, `$BAKE_LINT_WAIVERS`, `$BAKE_LINT_BBOX` | `config.lint.setup`, `.waivers` and `.bbox` for the block: those of `"*"`, then the block's |
+| `$BAKE_LINT_OPTIONS` | `config.lint.options` |
+| `$BAKE_LINT_STRICT` | `config.lint.strict` |
+| `$BAKE_LINT_OUTDIR` | Where `lint.md` goes |
+| `$BAKE_LINT_WORKDIR` | Where `summary.json` goes |
 
 ### Built-in variables (portscheck step)
 
