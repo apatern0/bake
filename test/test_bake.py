@@ -1643,7 +1643,11 @@ def test_lint_hands_the_flow_the_block_and_its_files(bake, capfd, project, monke
     out = Path("work/counter/lint/output")
     args = (out / "verilator.args").read_text().splitlines()
     assert args[:4] == ["--lint-only", "-Wno-fatal", "--top-module", "counter"]
-    assert args[-2].endswith("/counter.vlt") and args[-1].endswith("/bbox.vlt")
+    # The .vlt files go ahead of the sources: older Verilators apply one only to
+    # the files read after it
+    vlts = [a for a in args if a.endswith(".vlt") and not a.endswith("/waivers.vlt")]
+    assert [Path(a).name for a in vlts] == ["counter.vlt", "bbox.vlt"]
+    assert args.index(vlts[-1]) < args.index("-f")
     assert not any(a.endswith(".tcl") for a in args)
     files = (out / "files.f").read_text().splitlines()
     assert files[0] == "+define+LINT"

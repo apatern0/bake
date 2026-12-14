@@ -17,9 +17,10 @@
 """The built-in lint flow: Verilator's lint (verilator --lint-only).
 
 It reads the Verilator configuration files (.vlt) among the rule, setup and
-waiver files, in that order, and lists the others in lint.md as not read. A
-module of $BAKE_LINT_BBOX is still elaborated, but no warning in the files
-that define it is reported (lint_off -file). Every warning is on
+waiver files, in that order and ahead of the sources (Verilator 5.022, for one,
+applies a .vlt file only to the files read after it), and lists the others in
+lint.md as not read. A module of $BAKE_LINT_BBOX is still elaborated, but no
+warning in the files that define it is reported (lint_off -file). Every warning is on
 ($BAKE_FLOW_OPT_ALL_WARNINGS, -Wall) and none stops the run (-Wno-fatal):
 the flow judges the findings itself. It fails on an error, with
 $BAKE_LINT_STRICT on a warning too.
@@ -207,8 +208,8 @@ def main() -> int:
     if V.get("BAKE_FLOW_OPT_ALL_WARNINGS", True):
         cmd.append("-Wall")
     cmd += [parameter(k, v) for k, v in V["BAKE_TOP_PARAMETERS"].items()]
-    cmd += ["--waiver-output", os.path.join(OUT, "waivers.vlt"), "-f", filelist]
-    cmd += vlts + V["BAKE_LINT_OPTIONS"]
+    cmd += ["--waiver-output", os.path.join(OUT, "waivers.vlt")]
+    cmd += vlts + ["-f", filelist] + V["BAKE_LINT_OPTIONS"]
     log(" ".join(shlex.quote(c) for c in cmd))
     proc = subprocess.run(cmd, cwd=OUT, capture_output=True, text=True, errors="replace", check=False)
     output = proc.stdout + proc.stderr
