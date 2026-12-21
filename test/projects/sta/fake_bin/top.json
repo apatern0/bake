@@ -1,0 +1,154 @@
+{
+ "modules": {
+  "stage": {
+   "ports": {
+    "clk_i": {
+     "direction": "input",
+     "bits": [
+      2
+     ]
+    },
+    "d_i": {
+     "direction": "input",
+     "bits": [
+      3
+     ]
+    },
+    "clk_o": {
+     "direction": "output",
+     "bits": [
+      4
+     ]
+    },
+    "q_o": {
+     "direction": "output",
+     "bits": [
+      5
+     ]
+    }
+   },
+   "cells": {},
+   "netnames": {}
+  },
+  "chain": {
+   "ports": {
+    "clk": {
+     "direction": "input",
+     "bits": [
+      2
+     ]
+    },
+    "d": {
+     "direction": "input",
+     "bits": [
+      3
+     ]
+    },
+    "q": {
+     "direction": "output",
+     "bits": [
+      4
+     ]
+    },
+    "tap": {
+     "direction": "output",
+     "bits": [
+      5,
+      4
+     ]
+    }
+   },
+   "cells": {
+    "gen_stages[0].u_stage": {
+     "type": "stage",
+     "port_directions": {
+      "clk_i": "input",
+      "clk_o": "output",
+      "d_i": "input",
+      "q_o": "output"
+     },
+     "connections": {
+      "clk_i": [
+       2
+      ],
+      "clk_o": [
+       6
+      ],
+      "d_i": [
+       3
+      ],
+      "q_o": [
+       5
+      ]
+     }
+    },
+    "gen_stages[1].u_stage": {
+     "type": "stage",
+     "port_directions": {
+      "clk_i": "input",
+      "clk_o": "output",
+      "d_i": "input",
+      "q_o": "output"
+     },
+     "connections": {
+      "clk_i": [
+       6
+      ],
+      "clk_o": [
+       7
+      ],
+      "d_i": [
+       5
+      ],
+      "q_o": [
+       4
+      ]
+     }
+    }
+   },
+   "netnames": {
+    "c": {
+     "hide_name": 0,
+     "bits": [
+      2,
+      6,
+      7
+     ]
+    },
+    "clk": {
+     "hide_name": 0,
+     "bits": [
+      2
+     ]
+    },
+    "d": {
+     "hide_name": 0,
+     "bits": [
+      3
+     ]
+    },
+    "m": {
+     "hide_name": 0,
+     "bits": [
+      3,
+      5,
+      4
+     ]
+    },
+    "q": {
+     "hide_name": 0,
+     "bits": [
+      4
+     ]
+    },
+    "tap": {
+     "hide_name": 0,
+     "bits": [
+      5,
+      4
+     ]
+    }
+   }
+  }
+ }
+}

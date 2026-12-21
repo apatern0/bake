@@ -298,6 +298,20 @@ format, absolute paths.
 | `flow` | built-in | The flow that lints the block; the built-in one runs Verilator. |
 | `flow_options` | `{}` | Options of the lint flow (`$BAKE_FLOW_OPT_*`); the built-in flow's `all_warnings` (`True`) turns on every warning, those of style included (`-Wall`). |
 
+### `config.sta`
+The static timing of a top and its implemented blocks (see
+[Timing a Top and Its Blocks](manifest_design_model.md#timing-a-top-and-its-blocks)).
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `corners` | `[]` | Corners analysed, each for setup and hold. Empty: those of the flow's corners that the blocks have parasitics for. |
+| `derates` | `{}` | Factors on the early and the late delays, `{corner: [early, late]}`, early at most late; 1.0 for a corner without any. |
+| `net_caps` | `{}` | Capacitance in pF of the wires between blocks, `{block: {"<cell>:<pin>": pF}}`, with glob patterns: a wire takes the largest that matches a pin it reaches. |
+| `scripts` | `{}` | Files the flow sources once the design is timed, for reports of its own, `{block: [files]}`, absolute paths. In the language of the flow's tool. |
+| `options` | `[]` | Command-line options of the flow's timing tool. |
+| `flow` | built-in | The flow that times the design; the built-in one runs OpenSTA. |
+| `flow_options` | `{}` | Options of the sta flow (`$BAKE_FLOW_OPT_*`). For the built-in flow: `jobs` (`3`), the corners timed at once, and `max_paths` (`10000`), the failing endpoints counted per corner and check, at most. |
+
 ### `config.portscheck`
 How `portscheck` judges a block's views (see
 [Checking that a macro's views agree](manifest_design_model.md#checking-that-a-macros-views-agree)).
@@ -461,6 +475,23 @@ Provided by the `Step` base class, so custom steps get them without overriding
 | `$BAKE_LINT_STRICT` | `config.lint.strict` |
 | `$BAKE_LINT_OUTDIR` | Where `lint.md` goes |
 | `$BAKE_LINT_WORKDIR` | Where `summary.json` goes |
+
+### Built-in variables (sta step)
+
+| Variable | Description |
+|----------|-------------|
+| `$BAKE_DESIGN_VERILOG_FILES`, `$BAKE_INCLUDE_DIRS` | The top's RTL files and include directories |
+| `$BAKE_SDC_FILES` | The top's constraints |
+| `$BAKE_MACRO_NETLIST_FILES` | The blocks' netlists, for a source template of the top |
+| `$BAKE_STA_CORNERS` | The corners analysed |
+| `$BAKE_STA_BLOCKS` | The implemented blocks: `block`, `cell` (the module), `netlist`, and per corner `liberty` (its timing model) and `parasitics` |
+| `$BAKE_STA_CELLS` | The hard macros timed on their Liberty |
+| `$BAKE_STA_LIBERTY` | Per corner, the Liberty of the cells and of these macros |
+| `$BAKE_STA_DERATES` | Per corner, `[early, late]` |
+| `$BAKE_STA_NET_CAPS`, `$BAKE_STA_SCRIPTS` | `config.sta.net_caps` and `.scripts` for the block |
+| `$BAKE_STA_OPTIONS` | `config.sta.options` |
+| `$BAKE_STA_OUTPUT` | Where `sta.json` goes |
+| `$BAKE_STA_WORKDIR` | Where `summary.json` goes |
 
 ### Built-in variables (portscheck step)
 

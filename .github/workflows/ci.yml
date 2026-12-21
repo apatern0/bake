@@ -55,7 +55,8 @@ jobs:
 
   sky130:
     # The impl step's reference flow end to end on an open PDK: Yosys,
-    # OpenROAD and Icarus from conda, and Verilator for the lint step's flow (litex-hub; fmt 8 is what the OpenROAD
+    # OpenROAD (which brings OpenSTA, for the sta step's flow) and Icarus from
+    # conda, and Verilator for the lint step's flow (litex-hub; fmt 8 is what the OpenROAD
     # build links against), the PDK fetched with ciel and cached. bake itself
     # depends on none of this; they are test fixtures.
     runs-on: ubuntu-latest
@@ -80,7 +81,7 @@ jobs:
       - run: pip install -e ".[test]"
       - run: test/pdk/fetch_sky130.sh
       - run: yosys -V && openroad -version && iverilog -V | head -1 && verilator --version
-      - run: python -m pytest -k "sky130 or with_verilator" -rs
+      - run: python -m pytest -k "sky130 or with_verilator or with_opensta" -rs
 
   docs:
     runs-on: ubuntu-latest

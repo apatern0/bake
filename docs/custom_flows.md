@@ -465,6 +465,35 @@ Options of the tool that a project chooses (which of its checks run, how long a 
 are the flow's options (`tpl_defaults`, `config.lint.flow_options`). The built-in flow,
 `bake/builtin/lint/flow/verilator/run.py`, is the example to start from.
 
+## Writing a Timing Flow
+
+The [sta](manifest_design_model.md#timing-a-top-and-its-blocks) step hands its flow a top in RTL and
+the netlist and parasitics of each implemented block it includes (see
+[Configuration](configuration.md#built-in-variables-sta-step)). A flow for another tool:
+
+- declares its `corners`: those the step analyses unless `config.sta.corners` names them;
+- times every corner of `$BAKE_STA_CORNERS` for setup and hold with the derates of
+  `$BAKE_STA_DERATES`, the clocks propagated;
+- gives a wire of the top the capacitance of `$BAKE_STA_NET_CAPS` for the pins it reaches;
+- sources the files of `$BAKE_STA_SCRIPTS` last, once its results are written;
+- writes `sta.json` in `$BAKE_STA_OUTPUT` and
+  [`summary.json`](#reporting-a-run-summaryjson) in `$BAKE_STA_WORKDIR`, whose `status` is `failed`
+  when any check is violated, the transition and capacitance limits included, and `passed`
+  otherwise;
+- exits nonzero when its tool failed, and when a corner has no setup or no hold path to check: such
+  a run shows no violation, and is no verdict. Failing timing exits zero.
+
+```json
+{"views": {"SS": {"setup": {"wns": -0.13, "tns": -0.21, "failing": 2},
+                  "hold": {"wns": 0.05, "tns": 0.0, "failing": 0},
+                  "max_transition": {"wns": null, "failing": 0},
+                  "max_capacitance": {"wns": null, "failing": 0}}}}
+```
+
+`wns` is the worst slack in ns (pF for the capacitance), met or not; for a limit it may be `null`
+when nothing violates it. A flow may add keys of its own. The built-in flow,
+`bake/builtin/sta/flow/opensta/run.py`, is the example to start from.
+
 ## Writing a Sweep Flow
 
 The [sweep](manifest_design_model.md#sweeps) step hands its flow every variant ready to start, in
