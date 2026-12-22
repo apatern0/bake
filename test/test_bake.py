@@ -1745,6 +1745,47 @@ def _spef_nets(path):
     return {s.split()[0]: s.splitlines() for s in sections}
 
 
+def test_sta_times_an_implemented_block(bake, capfd, project, monkeypatch):
+    """impl-sta: the block on its netlist and parasitics, with the
+    constraints impl wrote, no Yosys and no SPEF of the flow's own. It is
+    handed on as it came: impl-sta-publish releases it, and release-sta times
+    the release."""
+    path = project("sta")
+    _sta_project(monkeypatch, path)
+    (path / "fake_bin" / "yosys").write_text("#!/bin/sh\nexit 1\n")
+    assert not bake.run(["stage", "impl-sta"])
+    work = Path("work/stage/impl-sta")
+    variables = json.loads((work / "bake_vars.json").read_text())
+    assert variables["BAKE_TOP"] == "stage"
+    assert variables["BAKE_DESIGN_VERILOG_FILES"] == []
+    assert variables["BAKE_STA_CORNERS"] == ["TT", "SS"]
+    assert [b["cell"] for b in variables["BAKE_STA_BLOCKS"]] == ["stage"]
+    assert [Path(f).name for f in variables["BAKE_STA_LIBERTY"]["TT"]] == ["cells.lib"]
+    output = Path("work/stage/impl/output").resolve()
+    assert variables["BAKE_SDC_FILES"] == [str(output / "stage.sdc")]
+    script = (work / "SS.tcl").read_text()
+    assert f"set sta(spef) {{{output / 'stage.SS.spef.gz'}}}" in script
+    assert f"set sta(netlists) [list {{{output / 'stage.v'}}}]" in script
+    assert "set sta(late) {1.1}" in script
+    assert json.loads((work / "summary.json").read_text())["status"] == "passed"
+
+    assert not bake.run(["stage", "impl-sta-publish", "-o", "publish.name=v1"])
+    assert not bake.run(["stage", "release-sta", "-o", f"release.path={path / 'releases'}",
+                         "-o", "release.use.stage=v1"])
+    released = json.loads(Path("work/stage/release-sta/bake_vars.json").read_text())
+    assert "/releases/" in released["BAKE_SDC_FILES"][0]
+    assert "/releases/" in released["BAKE_STA_BLOCKS"][0]["parasitics"]["TT"]
+
+
+def test_sta_of_a_block_needs_the_constraints(bake, capfd, project, monkeypatch):
+    """impl names the SDC file its flow may write: the sta flow says so when
+    it did not."""
+    _sta_project(monkeypatch, project("sta"))
+    monkeypatch.setenv("STA_NO_SDC", "1")
+    assert bake.run(["stage", "impl-sta"])
+    assert_in_stderr(capfd, "stage.sdc does not exist (for an implemented block, its impl flow writes them)")
+
+
 def test_sta_hands_the_flow_the_blocks(bake, capfd, project, monkeypatch):
     """sta gives its flow each implemented block's netlist and, per corner,
     its parasitics, with the derates, wire estimates and scripts."""
@@ -1820,13 +1861,15 @@ def test_sta_needs_the_parasitics(bake, capfd, project, monkeypatch):
     when it did not."""
     _sta_project(monkeypatch, project("sta"))
     monkeypatch.setenv("STA_NO_SPEF", "1")
-    assert bake.run(["chain", "sta"])
-    assert_in_stderr(capfd, "block stage has no parasitics for corner TT: its impl flow did not write")
+    for command in (["stage", "impl-sta"], ["chain", "sta"]):
+        assert bake.run(command)
+        assert_in_stderr(capfd, "block stage has no parasitics for corner TT: its impl flow did not write")
 
 
 @pytest.mark.parametrize("block, setting, message", [
     ("no_sdc", "", "has no constraints: give the top's (sdc_files=...)"),
-    ("only_rtl", "", "it includes no implemented block with parasitics"),
+    ("only_rtl", "", "the block is RTL and includes no implemented block with parasitics"),
+    ("stage", "", "Time it once implemented (bake stage impl-sta)"),
     ("chain", 'config.sta.derates["TT"] = [1.05, 1.0]', "expected [early, late], two factors with early at most late"),
     ("chain", 'config.sta.derates["TT"] = 0.9', "config.sta.derates has 0.9 for corner 'TT'"),
     ("chain", 'config.sta.corners = ["FF"]', "no parasitics for corner 'FF': stage."),
@@ -1857,6 +1900,15 @@ def test_sta_with_opensta(bake, capfd, project, monkeypatch):
         line, = (row for row in report.splitlines() if row.endswith("gen_stages[0].u_stage/u_ff/Q (DFF)"))
         assert float(line.split()[0]) == pytest.approx(0.152, abs=1e-4)
         assert float(line.split()[2]) == pytest.approx(delay, abs=5e-4)
+
+    # A stage alone: the data arrive 0.5 ns after a virtual clock 0.3 ns late,
+    # and take 0.1 + 0.052 ns; the flop's clock takes 0.1 + 0.012 ns. The late
+    # paths are 1.1 times slower at SS, the clock's early one 0.9
+    assert not bake.run(["stage", "impl-sta"])
+    views = json.loads(Path("work/stage/impl-sta/output/sta.json").read_text())["views"]
+    assert views["TT"]["setup"]["wns"] == pytest.approx(2 + 0.112 - 0.05 - 0.952, abs=1e-3)
+    assert views["SS"]["setup"]["wns"] == pytest.approx(2 + 0.9 * 0.112 - 0.05 - 0.8 - 1.1 * 0.152, abs=1e-3)
+    assert views["TT"]["setup"]["endpoint"] == "u_ff/D"
 
     assert not bake.run(["chain_fast", "sta"])
     view = json.loads(Path("work/chain_fast/sta/output/sta.json").read_text())["views"]["TT"]

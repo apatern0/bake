@@ -23,7 +23,7 @@ foreach file $sta(netlists) { read_verilog $file }
 link_design $sta(top)
 foreach file $sta(sdc) { read_sdc $file }
 
-# Implemented blocks: the clocks as their trees make them
+# Post-layout: the clocks as their trees make them (a virtual one keeps its latency)
 set_propagated_clock [all_clocks]
 set_operating_conditions -analysis_type on_chip_variation
 set_timing_derate -early $sta(early)

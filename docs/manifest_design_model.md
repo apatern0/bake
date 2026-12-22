@@ -305,50 +305,71 @@ finding, and `waivers.vlt`, a waiver for each warning to copy from; it fails on 
 `config.lint.strict` on a warning too. Another tool is another flow (`config.lint.flow`; see
 [Writing a Lint Flow](custom_flows.md#writing-a-lint-flow)).
 
-## Timing a Top and Its Blocks
-Implementation times each block on its own, against what its constraints assume at its ports. The
-`sta` step times a design assembled from implemented blocks as one: the paths and the clocks that
-go from a block to the next, on the netlist and the extracted parasitics of each. The block is a
-top in RTL that includes its blocks after their implementation:
+## Static Timing
+The `sta` step times an implemented block on its own netlist and extracted parasitics, apart from
+the tool that implemented it:
+
+```shell
+bake core impl-sta         # implements the block first when it is out of date
+bake core release-sta      # a release of the block
+```
+
+```python
+config.sta.derates = {"SS": [0.95, 1.0], "FF": [1.0, 1.05]}       # [early, late]
+config.sta.scripts["core"] = [os.path.abspath("reports.tcl")]     # reports of the project's own
+```
+
+- **The parasitics** come from an `impl` flow that writes `<top>.<corner>.spef.gz` (see
+  [`config.impl`](configuration.md#configimpl); the built-in one does not) or from a
+  [release](#releases) that has them. The corners analysed are those that have some.
+- **The constraints** are the SDC file the implementation wrote (`<top>.sdc`), so what it assumes
+  at the ports, and its clock uncertainties, hold here too. The clocks are propagated.
+- **The derates** are the on-chip variation of each corner: the factors on the delays of the early
+  and of the late paths. Without them early and late delays are alike.
+- **Hard macros** in the block are cells timed on their Liberty.
+
+The step hands the block on unchanged, so a recipe can go on after it (`impl-sta-publish`).
+
+It writes `sta.json`, with the worst slack, the total negative slack and the failing endpoints of
+setup and hold at each corner, and what goes over a transition or capacitance limit. Failing timing
+is a result, not a failure of the step: `status` in `summary.json` is `failed`. An analysis in which
+a corner has no setup or no hold path to check does fail the step, as its constraints reach
+nothing.
+
+The built-in flow times the design with [OpenSTA](https://github.com/parallaxsw/OpenSTA), without
+crosstalk (a coupling capacitance counts as one to ground). Its reports are in `reports/`. It reads
+standard SDC: constraints an implementation tool wrote with commands of its own stop it. Another
+tool is another flow (`config.sta.flow`; see
+[Writing a Timing Flow](custom_flows.md#writing-a-timing-flow)).
+
+### Timing a Top and Its Blocks
+Each block is timed against what its constraints assume at its ports. To time the paths and the
+clocks that go from a block to the next, the same step takes a top in RTL that includes its blocks
+after their implementation, and times them as one design:
 
 ```python
 block(name="chip_sta", top="chip", rtl_files=["chip.sv"],
       includes={"core": "impl", "ring": "impl", "chip_pkg": "rtl"},
       sdc_files=["chip.sdc"])
 
-config.sta.derates = {"SS": [0.95, 1.0], "FF": [1.0, 1.05]}       # [early, late]
 config.sta.net_caps["chip_sta"] = {"ring:to_core*": 0.06}         # pF, a wire between blocks
-config.sta.scripts["chip_sta"] = [os.path.abspath("reports.tcl")]
 ```
 
 ```shell
 bake chip_sta sta          # implements the blocks first when they are out of date
 ```
 
-- **The blocks** need parasitics: an `impl` flow that writes `<top>.<corner>.spef.gz` (see
-  [`config.impl`](configuration.md#configimpl); the built-in one does not) or a
-  [release](#releases) that has them. A hard macro without parasitics, and those the blocks hold,
-  are cells timed on their Liberty.
+- **The blocks** need parasitics, as above. A hard macro without any is a cell timed on its
+  Liberty.
 - **The top** is wiring: it holds no logic of its own. It has no layout, so a wire between two
   blocks has the capacitance `config.sta.net_caps` gives the pins it reaches, and none otherwise.
   A top written as a [source template](#source-templates) can read the blocks' netlists
   (`$BAKE_MACRO_NETLIST_FILES`), to instantiate them by the ports these have.
 - **The constraints** (`sdc_files`) are the top's, written for the whole design. Those the blocks
   were implemented with are not read, their transition limits included.
-- **The derates** are the on-chip variation of each corner: the factors on the delays of the early
-  and of the late paths. Without them early and late delays are alike.
 
-The step writes `sta.json`, with the worst slack, the total negative slack and the failing
-endpoints of setup and hold at each corner, and what goes over a transition or capacitance limit.
-Failing timing is a result, not a failure of the step: `status` in `summary.json` is `failed`. An
-analysis in which a corner has no setup or no hold path to check does fail the step, as its
-constraints reach nothing.
-
-The built-in flow elaborates the top with [Yosys](https://github.com/YosysHQ/yosys), joins the
-blocks' parasitics into those of the design and times it with
-[OpenSTA](https://github.com/parallaxsw/OpenSTA), without crosstalk (a coupling capacitance counts
-as one to ground). Its reports are in `reports/`. Another tool is another flow
-(`config.sta.flow`; see [Writing a Timing Flow](custom_flows.md#writing-a-timing-flow)).
+The built-in flow elaborates the top with [Yosys](https://github.com/YosysHQ/yosys) and joins the
+blocks' parasitics into those of the design.
 
 ## Macros
 The `macro()` function declares an implemented block — a hard macro, digital or analog, whose

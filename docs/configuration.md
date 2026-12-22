@@ -299,14 +299,14 @@ format, absolute paths.
 | `flow_options` | `{}` | Options of the lint flow (`$BAKE_FLOW_OPT_*`); the built-in flow's `all_warnings` (`True`) turns on every warning, those of style included (`-Wall`). |
 
 ### `config.sta`
-The static timing of a top and its implemented blocks (see
-[Timing a Top and Its Blocks](manifest_design_model.md#timing-a-top-and-its-blocks)).
+The static timing of an implemented block, or of a top and those it includes (see
+[Static Timing](manifest_design_model.md#static-timing)).
 
 | Attribute | Default | Description |
 |-----------|---------|-------------|
-| `corners` | `[]` | Corners analysed, each for setup and hold. Empty: those of the flow's corners that the blocks have parasitics for. |
+| `corners` | `[]` | Corners analysed, each for setup and hold. Empty: those of the flow's corners that have parasitics. |
 | `derates` | `{}` | Factors on the early and the late delays, `{corner: [early, late]}`, early at most late; 1.0 for a corner without any. |
-| `net_caps` | `{}` | Capacitance in pF of the wires between blocks, `{block: {"<cell>:<pin>": pF}}`, with glob patterns: a wire takes the largest that matches a pin it reaches. |
+| `net_caps` | `{}` | For a top: capacitance in pF of the wires between its blocks, `{block: {"<cell>:<pin>": pF}}`, with glob patterns: a wire takes the largest that matches a pin it reaches. |
 | `scripts` | `{}` | Files the flow sources once the design is timed, for reports of its own, `{block: [files]}`, absolute paths. In the language of the flow's tool. |
 | `options` | `[]` | Command-line options of the flow's timing tool. |
 | `flow` | built-in | The flow that times the design; the built-in one runs OpenSTA. |
@@ -480,11 +480,11 @@ Provided by the `Step` base class, so custom steps get them without overriding
 
 | Variable | Description |
 |----------|-------------|
-| `$BAKE_DESIGN_VERILOG_FILES`, `$BAKE_INCLUDE_DIRS` | The top's RTL files and include directories |
-| `$BAKE_SDC_FILES` | The top's constraints |
-| `$BAKE_MACRO_NETLIST_FILES` | The blocks' netlists, for a source template of the top |
+| `$BAKE_DESIGN_VERILOG_FILES`, `$BAKE_INCLUDE_DIRS` | The RTL files and include directories of a top; empty for an implemented block |
+| `$BAKE_SDC_FILES` | The constraints: those the block's implementation wrote, or the top's |
+| `$BAKE_MACRO_NETLIST_FILES` | The netlists of the macros, for a source template of the top |
 | `$BAKE_STA_CORNERS` | The corners analysed |
-| `$BAKE_STA_BLOCKS` | The implemented blocks: `block`, `cell` (the module), `netlist`, and per corner `liberty` (its timing model) and `parasitics` |
+| `$BAKE_STA_BLOCKS` | What is timed on its netlist, the implemented block alone or those of the top: `block`, `cell` (the module), `netlist`, and per corner `liberty` (its timing model) and `parasitics` |
 | `$BAKE_STA_CELLS` | The hard macros timed on their Liberty |
 | `$BAKE_STA_LIBERTY` | Per corner, the Liberty of the cells and of these macros |
 | `$BAKE_STA_DERATES` | Per corner, `[early, late]` |

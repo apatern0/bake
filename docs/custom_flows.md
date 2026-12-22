@@ -467,14 +467,17 @@ are the flow's options (`tpl_defaults`, `config.lint.flow_options`). The built-i
 
 ## Writing a Timing Flow
 
-The [sta](manifest_design_model.md#timing-a-top-and-its-blocks) step hands its flow a top in RTL and
-the netlist and parasitics of each implemented block it includes (see
-[Configuration](configuration.md#built-in-variables-sta-step)). A flow for another tool:
+The [sta](manifest_design_model.md#static-timing) step hands its flow the netlist, the parasitics
+and the constraints of an implemented block (see
+[Configuration](configuration.md#built-in-variables-sta-step)): `$BAKE_STA_BLOCKS` has one entry,
+and `$BAKE_DESIGN_VERILOG_FILES` is empty. When the latter is not, the design is a
+[top in RTL](manifest_design_model.md#timing-a-top-and-its-blocks) and `$BAKE_STA_BLOCKS` has the
+blocks it includes. A flow for another tool:
 
 - declares its `corners`: those the step analyses unless `config.sta.corners` names them;
 - times every corner of `$BAKE_STA_CORNERS` for setup and hold with the derates of
   `$BAKE_STA_DERATES`, the clocks propagated;
-- gives a wire of the top the capacitance of `$BAKE_STA_NET_CAPS` for the pins it reaches;
+- for a top, elaborates it and gives its wires the capacitance of `$BAKE_STA_NET_CAPS` for the pins they reach;
 - sources the files of `$BAKE_STA_SCRIPTS` last, once its results are written;
 - writes `sta.json` in `$BAKE_STA_OUTPUT` and
   [`summary.json`](#reporting-a-run-summaryjson) in `$BAKE_STA_WORKDIR`, whose `status` is `failed`

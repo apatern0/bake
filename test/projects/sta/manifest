@@ -12,11 +12,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 
-# The sta step on a chain of two stages, each the implemented block `stage`: a
-# buffer into a flop, whose clock goes on to the next stage through a plain
-# wire. The flow "premade" stands for an implementation: it copies the netlist,
-# Liberty and parasitics written by hand in stage/, whose delays are linear in
-# the load (cells.lib), so that a path's delay can be worked out on paper.
+# The sta step on the implemented block `stage`, a buffer into a flop, and on
+# `chain`, a top of two stages, whose clock goes on from one to the next through
+# a plain wire. The flow "premade" stands for an implementation: it copies the
+# netlist, Liberty, constraints and parasitics written by hand in stage/, whose
+# delays are linear in the load (cells.lib), so that a path's delay can be
+# worked out on paper.
 # pylint: disable=undefined-variable
 import os
 
@@ -24,6 +25,7 @@ from bake import block, flow, lib
 
 flow(name="premade", dir="premade", run_cmd="run.py", corners=[("TT", "Typical"), ("SS", "Slow")])
 config.impl.flow = "premade"
+config.publish.root = os.path.abspath("releases")
 
 lib(name="cells", liberty_files={"TT": "cells.lib", "SS": "cells.lib"}, layout_info="cells.lef")
 block(name="stage", top="stage", rtl_files=["rtl/stage.v"], libs=["cells"])

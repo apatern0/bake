@@ -24,9 +24,11 @@ macro(name="adc", top="adc", layout_info="adc.lef")   # a LEF only: include it a
 # agree on its ports (config.portscheck.waive accepts findings)
 # bake <block> lint[-<recipe>] lints the RTL and hands it on: Verilator by default (config.lint.flow);
 # config.lint.rules, .setup[block], .waivers[block] are files in the flow's format, absolute paths
-# bake <block> sta times a top in RTL and the blocks it includes after impl as one design, on their
-# netlists and SPEF: OpenSTA by default (config.sta.flow); config.sta.derates[corner] = [early, late],
-# .net_caps[block] = {"<cell>:<pin>": pF} for the wires between blocks
+# bake <block> impl-sta (or release-sta) times the implemented block on its netlist, SPEF and the SDC impl
+# wrote: OpenSTA by default (config.sta.flow); config.sta.derates[corner] = [early, late]. The impl flow
+# has to write SPEF: the built-in one does not
+# bake <top> sta, on a top in RTL whose includes are after impl, times them as one design with the top's
+# sdc_files; config.sta.net_caps[block] = {"<cell>:<pin>": pF} for the wires between blocks
 lib(name="stdcells", liberty_files={"TT": "tt.lib"}, layout_info="cells.lef",
     cells={"site": "core", "filler": ["FILL4", "FILL1"], "tie_hi": ("TIEH", "Z")})  # roles: cells flows insert
 env(name="core_env", target="core", vrf_top="tb", vrf_files=["tb.sv"], default_sim="icarus")

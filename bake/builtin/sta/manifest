@@ -13,10 +13,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The sta step: static timing of a design assembled from implemented blocks.
+"""The sta step: static timing of an implemented block.
 
-The block is a top in RTL, the wiring of its blocks, that includes each of
-them after its implementation:
+    bake core impl-sta        after an impl flow that writes parasitics
+    bake core release-sta     a release that has them
+
+The block is timed on its own netlist and extracted parasitics, with the
+constraints its implementation wrote, and handed on unchanged. What it holds
+as a hard macro is a cell with its Liberty.
+
+A top in RTL that includes implemented blocks is timed as one design with them
+as well, for the paths and the clocks that cross from a block to the next:
 
     block(name="chip_sta", top="chip", rtl_files=["chip.sv"],
           includes={"core": "impl", "ring": "impl", "chip_pkg": "rtl"},
@@ -24,14 +31,13 @@ them after its implementation:
 
     bake chip_sta sta
 
-Each implemented block is timed on its own netlist and extracted parasitics,
-every instance alike. What it holds as a hard macro, and what the top holds
-with a Liberty file and no parasitics, is a cell with its Liberty. The top's
-wiring has no layout: its wires take the capacitances config.sta.net_caps
-estimates, none otherwise. The constraints are the top's (sdc_files),
-written for the whole design: those of the blocks are not read. A source
-template among the top's files is rendered with the step's variables, so that
-it can instantiate a block by its netlist's ports ($BAKE_MACRO_NETLIST_FILES).
+Each block is then timed as above, every instance alike; one with a Liberty
+file and no parasitics is a cell. The top's wiring has no layout: its wires
+take the capacitances config.sta.net_caps estimates, none otherwise. The
+constraints are the top's (sdc_files), written for the whole design: those of
+the blocks are not read. A source template among the top's files is rendered
+with the step's variables, so that it can instantiate a block by its netlist's
+ports ($BAKE_MACRO_NETLIST_FILES).
 
 The flow writes sta.json in the step's output directory and summary.json in
 its work directory (docs/custom_flows.md, "Writing a Timing Flow"). Failing
@@ -44,11 +50,11 @@ import os
 from bake import file_utils
 from bake.exceptions import BakeManifestError
 from bake.manifest import FlowSpec
-from bake.step import RtlData, Step
+from bake.step import LibData, RtlData, Step
 
 FlowSpec(
     name="builtin_sta_flow",
-    desc="Times a top and its implemented blocks with OpenSTA",
+    desc="Times an implemented block, or a top and those it includes, with OpenSTA",
     corners=[
         ("TT", "Typical Case"),
         ("FF", "Best Case"),
@@ -75,11 +81,11 @@ class StaConfig(config.FixedSchemaAttributes):
         self.flow_options = config.option({}, "Options of the sta flow ($BAKE_FLOW_OPT_*)")
         self.options      = config.option([], "Command-line options of the flow's timing tool")
         self.corners      = config.option(
-            [], "Corners analysed; the flow's corners the blocks have parasitics for when empty")
+            [], "Corners analysed; the flow's corners that have parasitics when empty")
         self.derates      = config.option(
             {}, "Factors on the early and the late delays, {corner: [early, late]}; 1.0 when unset")
         self.net_caps     = config.option(
-            {}, 'Capacitance (pF) of the wires between blocks, {block: {"<cell>:<pin>": pF}}, glob patterns')
+            {}, 'Capacitance (pF) of the wires between the blocks of a top, {block: {"<cell>:<pin>": pF}}, glob patterns')
         self.scripts      = config.option(
             {}, "Files the flow sources once the design is timed, for reports of its own, {block: [files]}")
 
@@ -94,12 +100,17 @@ def _is_derate(value) -> bool:
 
 
 class StaStep(Step):
-    """Times a top in RTL and the implemented blocks it includes; hands the RTL on."""
+    """Times an implemented block, or a top in RTL with the implemented blocks
+    it includes; hands it on unchanged."""
 
     name = "sta"
     default_flow = "builtin_sta_flow"
-    consumes = (RtlData,)
-    produces = RtlData
+    consumes = (LibData, RtlData)
+
+    @property
+    def _implemented(self) -> bool:
+        """Whether the block itself is what is timed, rather than a top's blocks."""
+        return isinstance(self.data, LibData)
 
     def _per_block(self, option: dict, default):
         """The entry of a {block: ...} option. A variant is its base block."""
@@ -107,15 +118,27 @@ class StaStep(Step):
 
     @property
     def _blocks(self) -> list:
-        """The implemented blocks timed on their netlists: those with parasitics."""
+        """The implemented blocks timed on their netlists: the block itself, or
+        those of the top with parasitics."""
+        if self._implemented:
+            return [self.data] if self.data.parasitics_files and self.data.netlist_files else []
         return [m for m in self.data.macros if m.parasitics_files and m.netlist_files]
 
     @property
     def _cells(self) -> list:
-        """The hard macros timed on their Liberty: those of the top without
-        parasitics, and those the blocks hold."""
+        """The hard macros timed on their Liberty: those the blocks hold, and
+        those of a top without parasitics."""
+        if self._implemented:
+            return list(self.data.macros)
         return ([m for m in self.data.macros if m not in self._blocks]
                 + [inner for m in self._blocks for inner in m.macros])
+
+    @property
+    def _sdc_files(self) -> list:
+        """The constraints: those the implementation wrote, or the top's."""
+        if self._implemented:
+            return [self.data.sdc_file] if self.data.sdc_file else []
+        return list(self.data.sdc_files)
 
     @property
     def _corners(self) -> list:
@@ -126,7 +149,7 @@ class StaStep(Step):
 
     def _liberty(self, corner) -> list:
         """The Liberty of every cell met at a corner: the cell libraries (bake
-        merges the blocks' into the top's) and the hard macros."""
+        merges the blocks' into a top's) and the hard macros."""
         files = [f for lib in self.data.libs for f in lib.liberty_files.get(corner, [])]
         files += [f for m in self._cells for f in m.liberty_files.get(corner, [])]
         return list(dict.fromkeys(files))
@@ -142,18 +165,20 @@ class StaStep(Step):
 
     def check_pre(self):
         where = f"Step sta for block '{self.data.block}'"
-        if not self.data.top or not self.data.rtl_files:
-            raise BakeManifestError(f"{where}: the block needs a top and RTL files, the wiring of its blocks.")
-        if not self._blocks:
-            raise BakeManifestError(
-                f"{where}: it includes no implemented block with parasitics: include its blocks after "
-                f"impl (includes={{'<block>': 'impl'}}), with a flow that writes them, or from a release.")
-        if not self.data.sdc_files:
-            raise BakeManifestError(
-                f"{where} has no constraints: give the top's (sdc_files=...), written for the whole design.")
+        if self._implemented:
+            if not self._blocks:
+                raise BakeManifestError(
+                    f"{where}: the block has no netlist with parasitics: they come from an impl flow or a "
+                    f"release that has them (bake {self.data.block} impl-sta).")
+            if not self._sdc_files:
+                raise BakeManifestError(
+                    f"{where}: the block has no constraints: they are the SDC file its impl flow or its "
+                    f"release has.")
+        else:
+            self._check_top(where)
         if not self._corners:
             raise BakeManifestError(
-                f"{where}: the blocks have parasitics for none of the flow's corners "
+                f"{where}: there are parasitics for none of the flow's corners "
                 f"({', '.join(c for c, _ in self.flow.corners) or 'it declares none'}): set config.sta.corners.")
         for corner in self._corners:
             missing = [m.block for m in self._blocks if corner not in m.parasitics_files]
@@ -164,7 +189,7 @@ class StaStep(Step):
             missing += [f"macro '{m.block}'" for m in self._cells if corner not in m.liberty_files]
             if missing or not self._liberty(corner):
                 raise BakeManifestError(
-                    f"{where}: no Liberty for corner '{corner}': {', '.join(missing) or 'the blocks name no libs='}.")
+                    f"{where}: no Liberty for corner '{corner}': {', '.join(missing) or 'no block names libs='}.")
             derate = self.config.derates.get(corner, [1.0, 1.0])
             if not _is_derate(derate):
                 raise BakeManifestError(
@@ -178,14 +203,28 @@ class StaStep(Step):
             if not os.path.isfile(f):
                 raise BakeManifestError(f"{where}: config.sta.scripts names {f}, which does not exist.")
 
+    def _check_top(self, where: str) -> None:
+        """Refuse RTL that is not a top with implemented blocks."""
+        if not self._blocks:
+            raise BakeManifestError(
+                f"{where}: the block is RTL and includes no implemented block with parasitics. Time it once "
+                f"implemented (bake {self.data.block} impl-sta), or, for a top, include its blocks after impl "
+                f"(includes={{'<block>': 'impl'}}); the impl flow has to write parasitics.")
+        if not self.data.top or not self.data.rtl_files:
+            raise BakeManifestError(f"{where}: a top needs top= and rtl_files=, the wiring of its blocks.")
+        if not self.data.sdc_files:
+            raise BakeManifestError(
+                f"{where} has no constraints: give the top's (sdc_files=...), written for the whole design.")
+
     @property
     def source_files(self):
-        files = list(self.data.rtl_files) + list(self.data.sdc_files) + self._scripts
+        files = ([] if self._implemented else list(self.data.rtl_files)) + self._sdc_files + self._scripts
         for design in self._blocks:
             files.append(self._netlist(design))
             for corner in self._corners:
                 files.append(design.parasitics_files[corner])
-                files += design.liberty_files.get(corner, [])
+                if not self._implemented:    # its timing model: a top is elaborated with it
+                    files += design.liberty_files.get(corner, [])
         for corner in self._corners:
             files += self._liberty(corner)
         return list(dict.fromkeys(files)) + file_utils.files_from_folder(self.flowdir)
@@ -196,9 +235,11 @@ class StaStep(Step):
 
     def build_tpl_dict(self):
         tpl = super().build_tpl_dict()
-        tpl["BAKE_DESIGN_VERILOG_FILES"] = list(self.data.rtl_files)
-        tpl["BAKE_INCLUDE_DIRS"]         = list(self.data.rtl_incdirs)
-        tpl["BAKE_SDC_FILES"]            = list(self.data.sdc_files)
+        # The top's RTL: none for an implemented block, which is then the one
+        # of BAKE_STA_BLOCKS
+        tpl["BAKE_DESIGN_VERILOG_FILES"] = [] if self._implemented else list(self.data.rtl_files)
+        tpl["BAKE_INCLUDE_DIRS"]         = [] if self._implemented else list(self.data.rtl_incdirs)
+        tpl["BAKE_SDC_FILES"]            = self._sdc_files
         # For a source template that instantiates a block by its netlist
         tpl["BAKE_MACRO_NETLIST_FILES"]  = list(dict.fromkeys(f for m in self.data.macros for f in m.netlist_files))
         tpl["BAKE_STA_BLOCKS"] = [
@@ -223,4 +264,5 @@ class StaStep(Step):
         return tpl
 
     def dry_run_note(self) -> str:
-        return f"{len(self._blocks)} block(s) on their netlists, corners {', '.join(self._corners)}"
+        blocks = "" if self._implemented else f"{len(self._blocks)} block(s) on their netlists, "
+        return f"{blocks}corners {', '.join(self._corners)}"

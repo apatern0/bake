@@ -14,19 +14,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The built-in sta flow: a top and its implemented blocks in OpenSTA.
+"""The built-in sta flow: an implemented block in OpenSTA, on its netlist and
+parasitics, or a top in RTL and the implemented blocks it includes.
 
-1. Yosys elaborates the top, its blocks being black boxes, and flattens it
-   (top.v, top.json): the wiring, whose cells are the blocks. A top with logic
-   of its own is refused: its cells have no netlist yet.
-2. For each corner the blocks' SPEF files become one, top.<corner>.spef.gz,
-   under the instances' names. A wire that leaves a block goes on in the next
-   one: its parts are joined at the block's ports into a single net, with the
-   capacitance config.sta.net_caps estimates for the wire between them.
-   (OpenSTA annotates a SPEF file per instance too, but keeps then only the
-   driver's part of such a net.) A coupling capacitance counts as one to
-   ground: there is no crosstalk analysis.
-3. OpenSTA times each corner in a process of its own (corner.tcl).
+1. For a top only, Yosys elaborates it, its blocks being black boxes, and
+   flattens it (top.v, top.json): the wiring, whose cells are the blocks. A
+   top with logic of its own is refused: its cells have no netlist yet.
+2. For a top only, the blocks' SPEF files become one for each corner,
+   top.<corner>.spef.gz, under the instances' names. A wire that leaves a
+   block goes on in the next one: its parts are joined at the block's ports
+   into a single net, with the capacitance config.sta.net_caps estimates for
+   the wire between them. (OpenSTA annotates a SPEF file per instance too, but
+   keeps then only the driver's part of such a net.)
+3. OpenSTA times each corner in a process of its own (corner.tcl). A coupling
+   capacitance counts as one to ground: there is no crosstalk analysis.
 4. Its reports become sta.json and summary.json.
 
 It fails when a tool does, and when a corner has no setup or no hold path to
@@ -48,6 +49,8 @@ with open(os.environ["BAKE_VARS"], encoding="utf-8") as _f:
 
 CORNERS = V["BAKE_STA_CORNERS"]
 BLOCKS = {b["cell"]: b for b in V["BAKE_STA_BLOCKS"]}
+# The top's RTL; none when the design is an implemented block, the one of BLOCKS
+TOP_RTL = V["BAKE_DESIGN_VERILOG_FILES"]
 SUMMARY = os.path.join(V["BAKE_STA_WORKDIR"], "summary.json")
 
 
@@ -87,7 +90,7 @@ def run_tool(command: list, name: str) -> None:
 
 
 def check_inputs() -> None:
-    for tool in ("yosys", "sta"):
+    for tool in ("yosys", "sta") if TOP_RTL else ("sta",):
         if shutil.which(tool) is None:
             raise FlowError(f"{tool} is not on PATH")
     for block in BLOCKS.values():
@@ -95,6 +98,10 @@ def check_inputs() -> None:
             if not os.path.isfile(block["parasitics"][corner]):
                 raise FlowError(f"block {block['block']} has no parasitics for corner {corner}: its impl flow "
                                 f"did not write {block['parasitics'][corner]}")
+    for sdc in V["BAKE_SDC_FILES"]:
+        if not os.path.isfile(sdc):
+            raise FlowError(f"no constraints: {sdc} does not exist (for an implemented block, its impl flow "
+                            f"writes them)")
     # Read into one design, a module two netlists define would be the last
     # one read, for both blocks
     owner: dict = {}
@@ -123,7 +130,7 @@ def elaborate() -> dict:
     include = " ".join(f'"-I{d}"' for d in V["BAKE_INCLUDE_DIRS"])
     lines = [f'read_liberty -lib -nooverwrite -ignore_miss_func "{f}"' for f in V["BAKE_STA_LIBERTY"][CORNERS[0]]]
     lines += [f'read_verilog -lib "{b["netlist"]}"' for b in BLOCKS.values()]
-    lines += [f'read_verilog -sv {include} "{f}"' for f in V["BAKE_DESIGN_VERILOG_FILES"]]
+    lines += [f'read_verilog -sv {include} "{f}"' for f in TOP_RTL]
     lines += [f"chparam -set {name} {yosys_value(value)} {top}" for name, value in V["BAKE_TOP_PARAMETERS"].items()]
     lines += [f"hierarchy -check -top {top}", "proc", "flatten", "opt_clean",
               "write_verilog -noattr -noexpr -nohex -nodec top.v", "write_json top.json"]
@@ -418,13 +425,14 @@ def tcl_list(items) -> str:
 
 def time_corner(corner: str) -> None:
     early, late = V["BAKE_STA_DERATES"][corner]
+    spef = f"top.{corner}.spef.gz" if TOP_RTL else BLOCKS[V["BAKE_TOP"]]["parasitics"][corner]
     settings = {
         "corner": corner, "top": V["BAKE_TOP"], "early": early, "late": late,
-        "spef": f"top.{corner}.spef.gz", "max_paths": int(V["BAKE_FLOW_OPT_MAX_PATHS"]),
+        "spef": spef, "max_paths": int(V["BAKE_FLOW_OPT_MAX_PATHS"]),
     }
     lists = {
         "liberty": V["BAKE_STA_LIBERTY"][corner], "sdc": V["BAKE_SDC_FILES"], "scripts": V["BAKE_STA_SCRIPTS"],
-        "netlists": [b["netlist"] for b in BLOCKS.values()] + ["top.v"],
+        "netlists": [b["netlist"] for b in BLOCKS.values()] + (["top.v"] if TOP_RTL else []),
     }
     script = f"{corner}.tcl"
     with open(script, "w", encoding="utf-8") as f:
@@ -507,20 +515,25 @@ def summarise(views: dict) -> tuple:
     return ("failed" if failed else "passed"), metrics, notes
 
 
-def main() -> None:
-    for directory in ("logs", "reports", V["BAKE_STA_OUTPUT"]):
-        os.makedirs(directory, exist_ok=True)
+def assemble() -> None:
+    """The netlist and the parasitics of a top, from its RTL and its blocks."""
     write_json(SUMMARY, {"status": "running", "stage": "elaborate", "error": ""})
-    check_inputs()
     design = elaborate()
     count = sum(c["type"] in BLOCKS for c in design["cells"].values())
-    log(f"{count} instance(s) of {len(BLOCKS)} block(s), corners {', '.join(CORNERS)}")
-
+    log(f"{count} instance(s) of {len(BLOCKS)} block(s)")
     write_json(SUMMARY, {"status": "running", "stage": "parasitics", "error": ""})
     for corner in CORNERS:
         spefs = {cell: read_spef(block["parasitics"][corner]) for cell, block in BLOCKS.items()}
         write_top_spef(f"top.{corner}.spef.gz", design, spefs, V["BAKE_STA_NET_CAPS"])
 
+
+def main() -> None:
+    for directory in ("logs", "reports", V["BAKE_STA_OUTPUT"]):
+        os.makedirs(directory, exist_ok=True)
+    check_inputs()
+    if TOP_RTL:
+        assemble()
+    log(f"timing {V['BAKE_TOP']}, corners {', '.join(CORNERS)}")
     write_json(SUMMARY, {"status": "running", "stage": "timing", "error": ""})
     with concurrent.futures.ThreadPoolExecutor(max(1, int(V["BAKE_FLOW_OPT_JOBS"]))) as pool:
         for _ in pool.map(time_corner, CORNERS):
