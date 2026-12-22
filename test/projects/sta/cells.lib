@@ -1,0 +1,96 @@
+/* A buffer and a flop with linear delays: 0.1 ns + 1 ns/pF and, from the clock,
+   0.2 ns + 1 ns/pF, whatever the input transition; 0.002 pF per input pin. */
+library(cells){ delay_model:table_lookup;
+  time_unit:"1ns";
+  voltage_unit:"1V";
+  current_unit:"1mA";
+  pulling_resistance_unit:"1kohm";
+  capacitive_load_unit(1,pf);
+  leakage_power_unit:"1nW";
+ nom_process:1;
+  nom_voltage:1;
+  nom_temperature:25;
+  default_max_transition:0.5;
+ input_threshold_pct_rise:50;
+  input_threshold_pct_fall:50;
+  output_threshold_pct_rise:50;
+  output_threshold_pct_fall:50;
+ slew_lower_threshold_pct_rise:20;
+  slew_lower_threshold_pct_fall:20;
+  slew_upper_threshold_pct_rise:80;
+  slew_upper_threshold_pct_fall:80;
+ lu_table_template(t){ variable_1:input_net_transition;
+  variable_2:total_output_net_capacitance;
+  index_1("0.01,1.0");
+  index_2("0.001,1.0");
+  }
+ cell(BUF){ area:1;
+  pin(A){direction:input;
+  capacitance:0.002;}
+  pin(Y){direction:output;
+  function:"A";
+  max_capacitance:0.3;
+  timing(){ related_pin:"A";
+  timing_sense:positive_unate;
+   cell_rise(t){ index_1("0.01,1.0");
+  index_2("0.001,1.0");
+  values("0.101,1.1","0.101,1.1");
+  }
+  cell_fall(t){ index_1("0.01,1.0");
+  index_2("0.001,1.0");
+  values("0.101,1.1","0.101,1.1");
+  }
+  rise_transition(t){ index_1("0.01,1.0");
+  index_2("0.001,1.0");
+  values("0.05,1.05","0.05,1.05");
+  }
+  fall_transition(t){ index_1("0.01,1.0");
+  index_2("0.001,1.0");
+  values("0.05,1.05","0.05,1.05");
+  }
+  }
+  }
+  }
+ cell(DFF){ area:1;
+  ff(IQ,IQN){clocked_on:"CK";
+  next_state:"D";}
+  pin(D){direction:input;
+  capacitance:0.002;
+  timing(){ related_pin:"CK";
+  timing_type:setup_rising;
+  rise_constraint(scalar){values("0.05");}
+  fall_constraint(scalar){values("0.05");}
+  }
+  timing(){ related_pin:"CK";
+  timing_type:hold_rising;
+  rise_constraint(scalar){values("0.02");}
+  fall_constraint(scalar){values("0.02");}
+  }}
+  pin(CK){direction:input;
+  clock:true;
+  capacitance:0.002;}
+  pin(Q){direction:output;
+  function:"IQ";
+  max_capacitance:0.3;
+  timing(){ related_pin:"CK";
+  timing_type:rising_edge;
+   cell_rise(t){ index_1("0.01,1.0");
+  index_2("0.001,1.0");
+  values("0.201,1.2","0.201,1.2");
+  }
+  cell_fall(t){ index_1("0.01,1.0");
+  index_2("0.001,1.0");
+  values("0.201,1.2","0.201,1.2");
+  }
+  rise_transition(t){ index_1("0.01,1.0");
+  index_2("0.001,1.0");
+  values("0.05,1.05","0.05,1.05");
+  }
+  fall_transition(t){ index_1("0.01,1.0");
+  index_2("0.001,1.0");
+  values("0.05,1.05","0.05,1.05");
+  }
+  }
+  }
+  }
+}

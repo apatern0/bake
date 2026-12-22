@@ -1,0 +1,76 @@
+*SPEF "IEEE 1481-1998"
+*DESIGN "stage"
+*DATE "-"
+*VENDOR "bake"
+*PROGRAM "by hand"
+*VERSION "1"
+*DESIGN_FLOW "PIN_CAP NONE"
+*DIVIDER /
+*DELIMITER :
+*BUS_DELIMITER []
+*T_UNIT 1 NS
+*C_UNIT 1 FF
+*R_UNIT 1 OHM
+*L_UNIT 1 HENRY
+
+*NAME_MAP
+*1 n1
+*2 u_buf
+*3 u_ff
+*4 q_o
+
+*D_NET *1 50
+*CONN
+*I *2:Y O
+*I *3:D I
+*CAP
+1 *2:Y 30
+2 *3:D *4:1 20
+*RES
+1 *2:Y *3:D 1
+*END
+
+*D_NET *4 100
+*CONN
+*I *3:Q O
+*P *4 O
+*CAP
+1 *4:1 60
+2 *4 20
+3 *3:D *4:1 20
+*RES
+1 *3:Q *4:1 1
+2 *4:1 *4 1
+*END
+
+*D_NET d_i 30
+*CONN
+*P d_i I
+*I u_buf:A I
+*CAP
+1 u_buf:A 30
+*RES
+1 d_i u_buf:A 1
+*END
+
+*D_NET clk_i 40
+*CONN
+*P clk_i I
+*P clk_o O
+*I u_clk:A I
+*CAP
+1 u_clk:A 40
+*RES
+1 clk_i u_clk:A 1
+2 u_clk:A clk_o 1
+*END
+
+*D_NET clk_ff 10
+*CONN
+*I u_clk:Y O
+*I u_ff:CK I
+*CAP
+1 u_ff:CK 10
+*RES
+1 u_clk:Y u_ff:CK 1
+*END

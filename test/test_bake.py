@@ -28,6 +28,7 @@ missing.
 
 import csv
 import importlib.metadata
+import gzip
 import json
 import datetime
 import os
@@ -77,6 +78,11 @@ openroad_required = pytest.mark.skipif(
 iverilog_required = pytest.mark.skipif(
     shutil.which("iverilog") is None,
     reason="iverilog not available"
+)
+
+opensta_required = pytest.mark.skipif(
+    shutil.which("yosys") is None or shutil.which("sta") is None,
+    reason="yosys or OpenSTA not available"
 )
 
 verilator_required = pytest.mark.skipif(
@@ -1717,6 +1723,200 @@ def test_lint_with_verilator(bake, capfd, project):
     assert "lint_off -rule WIDTHTRUNC" in Path("work/counter/lint/output/waivers.vlt").read_text()
     assert bake.run(["broken", "lint"])
     assert_in_stderr(capfd, "FAILED: 1 error(s)")
+
+
+# --- sta ---------------------------------------------------------------------
+
+STA_MET = "setup worst 1.25 u_b/D\\nhold worst 0.12 u_b/D\\n"
+
+
+def _sta_project(monkeypatch, path, paths=STA_MET, checks="", setup="", log="", code=0):
+    """The sta project with its stand-in yosys and sta ahead on PATH."""
+    monkeypatch.setenv("STA_PROJECT", str(path))
+    monkeypatch.setenv("PATH", f"{path / 'fake_bin'}:{os.environ['PATH']}")
+    for name, value in (("PATHS", paths), ("CHECKS", checks), ("SETUP", setup), ("LOG", log), ("EXIT", str(code))):
+        monkeypatch.setenv(f"FAKE_STA_{name}", value)
+
+
+def _spef_nets(path):
+    """{net: its lines} of a SPEF file the flow wrote."""
+    with gzip.open(path, "rt") as f:
+        sections = f.read().split("*D_NET ")[1:]
+    return {s.split()[0]: s.splitlines() for s in sections}
+
+
+def test_sta_times_an_implemented_block(bake, capfd, project, monkeypatch):
+    """impl-sta: the block on its netlist and parasitics, with the
+    constraints impl wrote, no Yosys and no SPEF of the flow's own. It is
+    handed on as it came: impl-sta-publish releases it, and release-sta times
+    the release."""
+    path = project("sta")
+    _sta_project(monkeypatch, path)
+    (path / "fake_bin" / "yosys").write_text("#!/bin/sh\nexit 1\n")
+    assert not bake.run(["stage", "impl-sta"])
+    work = Path("work/stage/impl-sta")
+    variables = json.loads((work / "bake_vars.json").read_text())
+    assert variables["BAKE_TOP"] == "stage"
+    assert variables["BAKE_DESIGN_VERILOG_FILES"] == []
+    assert variables["BAKE_STA_CORNERS"] == ["TT", "SS"]
+    assert [b["cell"] for b in variables["BAKE_STA_BLOCKS"]] == ["stage"]
+    assert [Path(f).name for f in variables["BAKE_STA_LIBERTY"]["TT"]] == ["cells.lib"]
+    output = Path("work/stage/impl/output").resolve()
+    assert variables["BAKE_SDC_FILES"] == [str(output / "stage.sdc")]
+    script = (work / "SS.tcl").read_text()
+    assert f"set sta(spef) {{{output / 'stage.SS.spef.gz'}}}" in script
+    assert f"set sta(netlists) [list {{{output / 'stage.v'}}}]" in script
+    assert "set sta(late) {1.1}" in script
+    assert json.loads((work / "summary.json").read_text())["status"] == "passed"
+
+    assert not bake.run(["stage", "impl-sta-publish", "-o", "publish.name=v1"])
+    assert not bake.run(["stage", "release-sta", "-o", f"release.path={path / 'releases'}",
+                         "-o", "release.use.stage=v1"])
+    released = json.loads(Path("work/stage/release-sta/bake_vars.json").read_text())
+    assert "/releases/" in released["BAKE_SDC_FILES"][0]
+    assert "/releases/" in released["BAKE_STA_BLOCKS"][0]["parasitics"]["TT"]
+
+
+def test_sta_of_a_block_needs_the_constraints(bake, capfd, project, monkeypatch):
+    """impl names the SDC file its flow may write: the sta flow says so when
+    it did not."""
+    _sta_project(monkeypatch, project("sta"))
+    monkeypatch.setenv("STA_NO_SDC", "1")
+    assert bake.run(["stage", "impl-sta"])
+    assert_in_stderr(capfd, "stage.sdc does not exist (for an implemented block, its impl flow writes them)")
+
+
+def test_sta_hands_the_flow_the_blocks(bake, capfd, project, monkeypatch):
+    """sta gives its flow each implemented block's netlist and, per corner,
+    its parasitics, with the derates, wire estimates and scripts."""
+    _sta_project(monkeypatch, project("sta"))
+    assert not bake.run(["chain", "sta"])
+    variables = json.loads(Path("work/chain/sta/bake_vars.json").read_text())
+    assert variables["BAKE_STA_CORNERS"] == ["TT", "SS"]        # FF: no parasitics
+    assert variables["BAKE_STA_DERATES"] == {"TT": [1.0, 1.0], "SS": [0.9, 1.1]}
+    stage, = variables["BAKE_STA_BLOCKS"]
+    assert (stage["block"], stage["cell"]) == ("stage", "stage")
+    assert stage["netlist"].endswith("stage/impl/output/stage.v")
+    assert stage["parasitics"]["SS"].endswith("stage/impl/output/stage.SS.spef.gz")
+    assert [Path(f).name for f in variables["BAKE_STA_LIBERTY"]["TT"]] == ["cells.lib"]
+    assert variables["BAKE_STA_NET_CAPS"] == {"stage:q_*": 0.02}
+    assert "set sta(late) {1.1}" in Path("work/chain/sta/SS.tcl").read_text()
+
+
+def test_sta_joins_the_wires_of_the_blocks(bake, project, monkeypatch):
+    """The built-in flow writes one SPEF file for the top: a net inside a
+    block under its instance, one that leaves it joined to its part in the
+    next block, in pF, with couplings to ground and the estimated wire."""
+    _sta_project(monkeypatch, project("sta"))
+    assert not bake.run(["chain", "sta"])
+    nets = _spef_nets("work/chain/sta/top.TT.spef.gz")
+    first, second = (f"gen_stages\\[{i}\\]\\.u_stage" for i in (0, 1))
+    assert set(nets) == {f"{s}/{n}" for s in (first, second) for n in ("n1", "clk_ff")} | {"clk", "d", "q", "tap[0]"}
+    assert nets[f"{first}/n1"][0] == f"{first}/n1 0.05"
+    # 100 fF in the first stage, 30 in the second, 20 between them
+    link = nets["tap[0]"]
+    assert link[0] == "tap[0] 0.15"
+    assert {f"*I {first}/u_ff:Q O", f"*I {second}/u_buf:A I", "*P tap[0] O"} <= set(link)
+    # The clock goes through both stages: one net from the port to both
+    assert {"*P clk I", f"*I {first}/u_clk:A I", f"*I {second}/u_clk:A I"} <= set(nets["clk"])
+
+
+def test_sta_verdict(bake, capfd, project, monkeypatch):
+    """Failing timing is a result, in summary.json and sta.json; the step
+    completes."""
+    path = project("sta")
+    _sta_project(monkeypatch, path)
+    assert not bake.run(["chain", "sta"])
+    assert json.loads(Path("work/chain/sta/summary.json").read_text())["status"] == "passed"
+
+    _sta_project(
+        monkeypatch, path,
+        paths=STA_MET + "setup worst -0.3 u_c/D\\nsetup failing -0.3 u_c/D\\nsetup failing -0.1 u_d/D\\n",
+        checks="max slew\\n\\nPin  Limit  Slew  Slack\\n----\\nu_a/Q  0.1  0.3  -0.2 (VIOLATED)\\n"
+               "u_a/a_long_name\\n  0.1  0.5  -0.4 (VIOLATED)\\n",
+        setup="Warning: There are 3 unconstrained endpoints.\\n")
+    assert not bake.run(["chain", "sta", "-f"])
+    view = json.loads(Path("work/chain/sta/output/sta.json").read_text())["views"]["TT"]
+    assert view["setup"] == {"wns": -0.3, "tns": -0.4, "failing": 2, "endpoint": "u_c/D"}
+    assert view["max_transition"] == {"wns": -0.4, "failing": 2, "pin": "u_a/a_long_name"}
+    summary = json.loads(Path("work/chain/sta/summary.json").read_text())
+    assert summary["status"] == "failed"
+    assert any(n.startswith("TT: 3 unconstrained endpoint(s)") for n in summary["notes"])
+
+
+def test_sta_fails_when_nothing_is_timed_or_a_tool_fails(bake, capfd, project, monkeypatch):
+    path = project("sta")
+    _sta_project(monkeypatch, path, paths="setup worst 1.25 u_b/D\\n")
+    assert bake.run(["chain", "sta"])
+    assert_in_stderr(capfd, "corner TT: no path has a hold check, so there is no verdict")
+    assert json.loads(Path("work/chain/sta/summary.json").read_text())["status"] == "failed"
+
+    _sta_project(monkeypatch, path, log="Error: chain.sdc, 1 invalid command name", code=1)
+    assert bake.run(["chain", "sta", "-f"])
+    assert_in_stderr(capfd, "sta exited with 1: Error: chain.sdc, 1 invalid command name")
+
+
+def test_sta_needs_the_parasitics(bake, capfd, project, monkeypatch):
+    """impl names the SPEF files its flow may write: the sta flow says so
+    when it did not."""
+    _sta_project(monkeypatch, project("sta"))
+    monkeypatch.setenv("STA_NO_SPEF", "1")
+    for command in (["stage", "impl-sta"], ["chain", "sta"]):
+        assert bake.run(command)
+        assert_in_stderr(capfd, "block stage has no parasitics for corner TT: its impl flow did not write")
+
+
+@pytest.mark.parametrize("block, setting, message", [
+    ("no_sdc", "", "has no constraints: give the top's (sdc_files=...)"),
+    ("only_rtl", "", "the block is RTL and includes no implemented block with parasitics"),
+    ("stage", "", "Time it once implemented (bake stage impl-sta)"),
+    ("chain", 'config.sta.derates["TT"] = [1.05, 1.0]', "expected [early, late], two factors with early at most late"),
+    ("chain", 'config.sta.derates["TT"] = 0.9', "config.sta.derates has 0.9 for corner 'TT'"),
+    ("chain", 'config.sta.corners = ["FF"]', "no parasitics for corner 'FF': stage."),
+    ("chain", 'config.sta.scripts["chain"] = ["extra.tcl"]', "extra.tcl, which is not an absolute path"),
+    ("chain", 'config.sta.scripts["chain"] = ["/nonexistent.tcl"]', "/nonexistent.tcl, which does not exist"),
+])
+def test_sta_refuses(bake, capfd, project, block, setting, message):
+    project("sta")
+    with open("manifest", "a", encoding="utf-8") as f:
+        f.write(setting + "\n")
+    assert bake.run([block, "sta", "-n"])
+    assert_in_stderr(capfd, message)
+
+
+@opensta_required
+def test_sta_with_opensta(bake, capfd, project, monkeypatch):
+    """The tools themselves. The delays of cells.lib are linear in the load,
+    so a stage drives the next one in 0.2 ns and 1 ns for each of the 0.152
+    pF between them: the wires of both, the estimate and the input pin."""
+    monkeypatch.setenv("STA_PROJECT", str(project("sta")))
+    assert not bake.run(["chain", "sta"])
+    work = Path("work/chain/sta")
+    summary = json.loads((work / "summary.json").read_text())
+    assert summary["status"] == "passed"
+    assert not [n for n in summary["notes"] if "parasitics" in n]
+    for corner, delay in (("TT", 0.352), ("SS", 0.352 * 1.1)):
+        report = (work / "reports" / f"stage_to_stage.{corner}.txt").read_text()
+        line, = (row for row in report.splitlines() if row.endswith("gen_stages[0].u_stage/u_ff/Q (DFF)"))
+        assert float(line.split()[0]) == pytest.approx(0.152, abs=1e-4)
+        assert float(line.split()[2]) == pytest.approx(delay, abs=5e-4)
+
+    # A stage alone: the data arrive 0.5 ns after a virtual clock 0.3 ns late,
+    # and take 0.1 + 0.052 ns; the flop's clock takes 0.1 + 0.012 ns. The late
+    # paths are 1.1 times slower at SS, the clock's early one 0.9
+    assert not bake.run(["stage", "impl-sta"])
+    views = json.loads(Path("work/stage/impl-sta/output/sta.json").read_text())["views"]
+    assert views["TT"]["setup"]["wns"] == pytest.approx(2 + 0.112 - 0.05 - 0.952, abs=1e-3)
+    assert views["SS"]["setup"]["wns"] == pytest.approx(2 + 0.9 * 0.112 - 0.05 - 0.8 - 1.1 * 0.152, abs=1e-3)
+    assert views["TT"]["setup"]["endpoint"] == "u_ff/D"
+
+    assert not bake.run(["chain_fast", "sta"])
+    view = json.loads(Path("work/chain_fast/sta/output/sta.json").read_text())["views"]["TT"]
+    assert view["setup"]["failing"] == 1 and view["max_transition"]["failing"] == 3
+    assert bake.run(["chain_unclocked", "sta"])
+    assert_in_stderr(capfd, "no path has a setup check")
+    assert bake.run(["chain_logic", "sta"])
+    assert_in_stderr(capfd, "the top chain has logic of its own ($not)")
 
 
 @pytest.mark.parametrize("manifest, message", [

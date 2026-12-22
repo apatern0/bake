@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stand-in yosys: the flat top of `chain`, as Yosys writes it
+cp "$(dirname "$0")/top.json" top.json
+echo 'module chain; endmodule' > top.v

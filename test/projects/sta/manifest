@@ -1,0 +1,47 @@
+# Copyright 2026 Andrea Paterno'
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+
+# The sta step on the implemented block `stage`, a buffer into a flop, and on
+# `chain`, a top of two stages, whose clock goes on from one to the next through
+# a plain wire. The flow "premade" stands for an implementation: it copies the
+# netlist, Liberty, constraints and parasitics written by hand in stage/, whose
+# delays are linear in the load (cells.lib), so that a path's delay can be
+# worked out on paper.
+# pylint: disable=undefined-variable
+import os
+
+from bake import block, flow, lib
+
+flow(name="premade", dir="premade", run_cmd="run.py", corners=[("TT", "Typical"), ("SS", "Slow")])
+config.impl.flow = "premade"
+config.publish.root = os.path.abspath("releases")
+
+lib(name="cells", liberty_files={"TT": "cells.lib", "SS": "cells.lib"}, layout_info="cells.lef")
+block(name="stage", top="stage", rtl_files=["rtl/stage.v"], libs=["cells"])
+
+block(name="chain", top="chain", rtl_files=["rtl/chain.sv"], includes={"stage": "impl"}, sdc_files=["chain.sdc"])
+# Failing timing, no constraint that reaches a path, logic in the top
+block(name="chain_fast", top="chain", rtl_files=["rtl/chain.sv"], includes={"stage": "impl"},
+      sdc_files=["chain_fast.sdc"])
+block(name="chain_unclocked", top="chain", rtl_files=["rtl/chain.sv"], includes={"stage": "impl"},
+      sdc_files=["empty.sdc"])
+block(name="chain_logic", top="chain", rtl_files=["rtl/chain_logic.sv"], includes={"stage": "impl"},
+      sdc_files=["chain.sdc"])
+# What the step refuses
+block(name="no_sdc", top="chain", rtl_files=["rtl/chain.sv"], includes={"stage": "impl"})
+block(name="only_rtl", top="chain", rtl_files=["rtl/chain.sv"], includes=["stage"], sdc_files=["chain.sdc"])
+
+config.sta.derates["SS"] = [0.9, 1.1]
+config.sta.net_caps["chain"] = {"stage:q_*": 0.02}
+config.sta.scripts["chain"] = [os.path.abspath("extra.tcl")]

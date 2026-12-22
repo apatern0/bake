@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stand-in OpenSTA: the reports of a corner, from the environment
+for script; do :; done
+corner=$(basename "$script" .tcl)
+printf "$FAKE_STA_PATHS" > "reports/paths.$corner.txt"
+printf "$FAKE_STA_CHECKS" > "reports/checks.$corner.txt"
+printf "$FAKE_STA_SETUP" > "reports/check_setup.$corner.txt"
+printf 'Found 0 unannotated drivers.\nFound 0 partially unannotated drivers.\n' > "reports/annotation.$corner.txt"
+echo "$FAKE_STA_LOG"
+exit "${FAKE_STA_EXIT:-0}"
