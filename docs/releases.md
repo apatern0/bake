@@ -45,6 +45,21 @@ title. A pull request title is therefore a plain sentence ("Count UVM errors of 
 more"), not a Conventional Commits line, which release-please would list a second time; the
 *PR title* check rejects one.
 
+## [2.3.0](https://github.com/apatern0/bake/compare/v2.2.0...v2.3.0) (2026-12-22)
+
+
+### Features
+
+* **lint:** add a lint step, with Verilator's lint as its flow ([44c241c](https://github.com/apatern0/bake/commit/44c241c9943c4a2d72daa5131817b57bb0ad27fa))
+* **sta:** add a step that times a top with its implemented blocks ([3f322d6](https://github.com/apatern0/bake/commit/3f322d638e9abd597f6966182038d423967f42d1))
+* **sta:** time an implemented block on its own ([26d4a61](https://github.com/apatern0/bake/commit/26d4a6183292dd14c4a6e2679635b092b4285356))
+
+
+### Bug Fixes
+
+* **lint:** pass Verilator the configuration files ahead of the sources ([735de7d](https://github.com/apatern0/bake/commit/735de7d8392bea81b5628504405f33347d2a12b0))
+* **vrf:** do not start the simulator at build time in cocotb runs ([e1d2c0b](https://github.com/apatern0/bake/commit/e1d2c0bfd7695362363a55a5b978b076fc52458e)), refs [#60](https://github.com/apatern0/bake/issues/60)
+
 ## [2.2.0](https://github.com/apatern0/bake/compare/v2.1.0...v2.2.0) (2026-12-02)
 
 
